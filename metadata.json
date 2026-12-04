@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix REFLIX",
+  "description": "Catálogo minimalista de filmes e séries inspirado no Google AI Studio, integrado com a API do TMDB e player VidRift, sem necessidade de login ou cadastro.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

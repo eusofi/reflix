@@ -1,0 +1,2259 @@
+import 'dotenv/config';
+import express from 'express';
+import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
+import { fileURLToPath } from 'node:url';
+import { createServer as createViteServer } from 'vite';
+import {
+  getConfiguredFirebaseAuthDomain,
+  verifyFirebaseIdToken,
+} from './server/firebaseTokenVerifier';
+import { TorrentStreamManager } from './server/torrentStreamer';
+import { CompatHlsManager } from './server/compatHlsTranscoder';
+import { resolveDirectHdTrailer } from './server/trailerResolver';
+import { CURATED_CATALOG, PORTUGUESE_GENRES } from './src/data/catalogSeed';
+import {
+  buildFallbackEpisodes,
+  filterMediaCatalog,
+  getMediaKey,
+  pickBestTmdbLogo,
+  pickBestTmdbTrailer,
+  type TmdbLogoCandidate,
+  type TmdbVideoCandidate,
+} from './src/utils/media';
+import { upgradeTmdbBackdropToOriginal } from './src/utils/trailerStream';
+import { resolveMediaAwards } from './src/utils/awards';
+import {
+  buildSeedCategoryShelves,
+  deduplicateCategoryShelves,
+  getCategoriesForScope,
+  interleaveMediaLists,
+  normalizeCategoryScope,
+  type CategoryScope,
+} from './src/utils/categories';
+import {
+  buildSeedRecommendations,
+  createEmptyTasteProfile,
+} from './src/utils/tasteProfile';
+import {
+  DEFAULT_LANGUAGE,
+  normalizeLanguageCode,
+} from './src/i18n/translations';
+import type { CategoryShelfData } from './src/data/catalogCategories';
+import {
+  getPlatformBySlug,
+  splitSeedIntoPlatformSections,
+} from './src/utils/platforms';
+import {
+  buildStremioVideoIds,
+  isBlockedHostname,
+  normalizeStremioManifestUrl,
+  normalizeStremioStream,
+  parseStremioManifest,
+  sanitizeHttpUrl,
+} from './src/utils/stremio';
+import {
+  inferMediaMimeType,
+  isM3u8Response,
+  rewriteM3u8PlaylistUrls,
+} from './src/utils/streamPlayback';
+import { resolveTmdbAuthConfig } from './src/utils/tmdbAuth';
+import type {
+  CastMember,
+  EpisodeInfo,
+  MediaItem,
+  MediaType,
+  SeasonSummary,
+  StremioAddonStreamStatus,
+  StremioStreamItem,
+} from './src/types/media';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const TMDB_BASE = 'https://api.themoviedb.org/3';
+const TMDB_IMAGE_POSTER = 'https://image.tmdb.org/t/p/w500';
+const TMDB_IMAGE_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
+
+const GENRE_MAP = new Map<number, string>(
+  PORTUGUESE_GENRES.map((g) => [g.id, g.name])
+);
+
+function getTmdbAuth() {
+  return resolveTmdbAuthConfig(process.env);
+}
+
+function hasTmdbConfig(): boolean {
+  return getTmdbAuth().mode !== 'none';
+}
+
+async function fetchTmdb<T>(
+  endpoint: string,
+  params: Record<string, string | number> = {},
+  language = DEFAULT_LANGUAGE
+): Promise<T> {
+  const auth = getTmdbAuth();
+  if (auth.mode === 'none' || !auth.token) {
+    throw new Error('TMDB credentials not configured');
+  }
+
+  const url = new URL(`${TMDB_BASE}${endpoint}`);
+  url.searchParams.set('language', normalizeLanguageCode(language));
+  for (const [k, v] of Object.entries(params)) {
+    url.searchParams.set(k, String(v));
+  }
+  if (auth.mode === 'v3_key') {
+    url.searchParams.set('api_key', auth.token);
+  }
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (auth.mode === 'v4_bearer') {
+    headers.Authorization = `Bearer ${auth.token}`;
+  }
+
+  const res = await fetch(url.toString(), {
+    headers,
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) {
+    throw new Error(`TMDB HTTP ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
+interface TmdbRawItem {
+  id: number;
+  media_type?: string;
+  title?: string;
+  name?: string;
+  original_title?: string;
+  original_name?: string;
+  overview?: string;
+  poster_path?: string | null;
+  backdrop_path?: string | null;
+  release_date?: string;
+  first_air_date?: string;
+  vote_average?: number;
+  genre_ids?: number[];
+  genres?: { id: number; name: string }[];
+  runtime?: number | null;
+  tagline?: string;
+  seasons?: { season_number: number; name: string; episode_count: number }[];
+  credits?: {
+    cast?: { id: number; name: string; character?: string }[];
+    crew?: { name: string; job?: string }[];
+  };
+  created_by?: { name: string }[];
+  images?: {
+    logos?: TmdbLogoCandidate[];
+  };
+  external_ids?: {
+    imdb_id?: string | null;
+  };
+}
+
+function isPrivateOrReservedIp(ip: string): boolean {
+  const clean = ip.replace(/^::ffff:/i, '');
+  const version = net.isIP(clean);
+  if (version === 4) {
+    const parts = clean.split('.').map(Number);
+    if (parts.length !== 4) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (version === 6) {
+    const lower = clean.toLowerCase();
+    if (lower === '::' || lower === '::1') return true;
+    if (lower.startsWith('fc') || lower.startsWith('fd')) return true;
+    if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) {
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+
+async function assertPublicHttpUrl(rawUrl: string): Promise<URL> {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Protocolo não permitido');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Credenciais na URL não são permitidas');
+  }
+  if (isBlockedHostname(parsed.hostname)) {
+    throw new Error('Host privado ou local não permitido');
+  }
+  if (net.isIP(parsed.hostname)) {
+    if (isPrivateOrReservedIp(parsed.hostname)) {
+      throw new Error('Endereço IP privado não permitido');
+    }
+    return parsed;
+  }
+  const records = await dns.lookup(parsed.hostname, { all: true });
+  if (!records || records.length === 0) {
+    throw new Error('Host não resolvido');
+  }
+  for (const rec of records) {
+    if (isPrivateOrReservedIp(rec.address)) {
+      throw new Error('Destino resolve para rede privada');
+    }
+  }
+  return parsed;
+}
+
+async function fetchExternalJsonSafe<T>(
+  rawUrl: string,
+  redirectsLeft = 2
+): Promise<T> {
+  const safeUrl = await assertPublicHttpUrl(rawUrl);
+  const res = await fetch(safeUrl.toString(), {
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': 'REFLIX-Stremio-Client/1.0',
+    },
+    redirect: 'manual',
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (
+    res.status >= 300 &&
+    res.status < 400 &&
+    res.headers.get('location') &&
+    redirectsLeft > 0
+  ) {
+    const nextUrl = new URL(res.headers.get('location')!, safeUrl).toString();
+    return fetchExternalJsonSafe<T>(nextUrl, redirectsLeft - 1);
+  }
+
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+
+  const text = await res.text();
+  if (text.length > 5_000_000) {
+    throw new Error('Resposta do addon excedeu o tamanho máximo');
+  }
+  return JSON.parse(text) as T;
+}
+
+const logoCache = new Map<string, string | null>();
+
+async function fetchTmdbLogo(
+  type: MediaType,
+  id: number,
+  language = DEFAULT_LANGUAGE
+): Promise<string | null> {
+  const shortLang = normalizeLanguageCode(language).split('-')[0];
+  const cacheKey = `${type}:${id}:${shortLang}`;
+  if (logoCache.has(cacheKey)) {
+    return logoCache.get(cacheKey) ?? null;
+  }
+  try {
+    const res = await fetchTmdb<{ logos?: TmdbLogoCandidate[] }>(
+      `/${type}/${id}/images`,
+      { include_image_language: `${shortLang},pt,en,null` },
+      language
+    );
+    const best = pickBestTmdbLogo(res.logos, shortLang);
+    logoCache.set(cacheKey, best);
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+const CURATED_TRAILER_KEYS: Record<string, string> = {
+  'movie:693134': 'Way9Dexny3w', // Dune: Part Two
+  'movie:872585': 'uYPbbksJxIg', // Oppenheimer
+  'movie:157336': 'zSWdZVtXT7E', // Interstellar
+  'movie:155': 'EXeTwQWrcwY',    // The Dark Knight
+  'movie:496243': '5xH0HfJHsaY', // Parasite
+  'movie:545611': 'wxN1T1uxQ2g', // Everything Everywhere All at Once
+  'movie:129': 'ByXuk9QqQkk',    // Spirited Away
+  'movie:361743': 'giXco2jaZ_4', // Top Gun: Maverick
+  'movie:1064213': 'GuPkf0-3vE0', // Anora
+  'tv:1396': 'HhesaQXLuRY',      // Breaking Bad
+  'tv:1399': 'KPLWWIOCOOQ',      // Game of Thrones
+  'tv:126308': 'yAN5uspO_hk',    // Shōgun
+  'tv:100088': 'uLtkt8BonwM',    // The Last of Us
+  'tv:95396': 'xEQP4VVuyrY',     // Severance
+  'tv:66732': 'b9EkMc79ZSU',     // Stranger Things
+  'tv:94605': 'fXmAurh012s',     // Arcane
+  'tv:136315': 'yBdaj5pI00E',    // The Bear
+};
+
+async function enrichLogos(
+  items: MediaItem[],
+  count: number,
+  language = DEFAULT_LANGUAGE
+): Promise<MediaItem[]> {
+  const head = items.slice(0, count);
+  const logos = await Promise.all(
+    head.map((item) => fetchTmdbLogo(item.mediaType, item.id, language))
+  );
+  return items.map((item, idx) =>
+    idx < count ? { ...item, logoUrl: logos[idx] } : item
+  );
+}
+
+function mapTmdbItem(
+  raw: TmdbRawItem,
+  fallbackType?: MediaType,
+  language = DEFAULT_LANGUAGE
+): MediaItem {
+  const mediaType: MediaType =
+    raw.media_type === 'tv' || fallbackType === 'tv' ? 'tv' : 'movie';
+
+  const title = raw.title || raw.name || 'Untitled';
+  const originalTitle = raw.original_title || raw.original_name;
+  const dateStr = raw.release_date || raw.first_air_date || '';
+  const releaseYear = dateStr ? dateStr.slice(0, 4) : '—';
+
+  const genreIds =
+    raw.genre_ids ?? (raw.genres ? raw.genres.map((g) => g.id) : []);
+  const genres = raw.genres
+    ? raw.genres.map((g) => g.name)
+    : genreIds.map((id) => GENRE_MAP.get(id)).filter((x): x is string => Boolean(x));
+
+  const seasons: SeasonSummary[] | undefined = raw.seasons
+    ?.filter((s) => s.season_number >= 1)
+    .map((s) => ({
+      seasonNumber: s.season_number,
+      name: s.name || `Temporada ${s.season_number}`,
+      episodeCount: s.episode_count || 1,
+    }));
+
+  const cast: CastMember[] | undefined = raw.credits?.cast
+    ?.slice(0, 6)
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      character: c.character || '',
+    }));
+
+  const director =
+    raw.credits?.crew?.find((c) => c.job === 'Director')?.name ||
+    raw.created_by?.map((c) => c.name).join(', ');
+
+  const shortLang = normalizeLanguageCode(language).split('-')[0];
+  const logoUrl = raw.images?.logos
+    ? pickBestTmdbLogo(raw.images.logos, shortLang)
+    : undefined;
+
+  return {
+    id: raw.id,
+    mediaType,
+    imdbId: raw.external_ids?.imdb_id || undefined,
+    title,
+    originalTitle,
+    overview: raw.overview || '',
+    posterUrl: raw.poster_path ? `${TMDB_IMAGE_POSTER}${raw.poster_path}` : null,
+    backdropUrl: raw.backdrop_path
+      ? `${TMDB_IMAGE_BACKDROP}${raw.backdrop_path}`
+      : null,
+    logoUrl,
+    releaseYear,
+    voteAverage: raw.vote_average ?? 0,
+    genreIds,
+    genres,
+    runtime: raw.runtime ?? null,
+    seasons,
+    cast,
+    directorOrCreator: director || undefined,
+    tagline: raw.tagline || undefined,
+  };
+}
+
+async function startServer() {
+  const app = express();
+
+  // Keep Firebase's redirect helper on the app's own origin. This avoids
+  // third-party storage restrictions in mobile browsers during Google OAuth.
+  const firebaseAuthHost = getConfiguredFirebaseAuthDomain();
+  app.use('/__/auth', (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'POST' && req.method !== 'OPTIONS') {
+      return res.sendStatus(405);
+    }
+    const target = new URL(req.originalUrl, `https://${firebaseAuthHost}`);
+    const headers = { ...req.headers, host: firebaseAuthHost };
+    delete (headers as Record<string, unknown>).connection;
+    const proxyRequest = https.request(
+      target,
+      { method: req.method, headers },
+      (proxyResponse) => {
+        res.status(proxyResponse.statusCode ?? 502);
+        for (const [name, value] of Object.entries(proxyResponse.headers)) {
+          if (value !== undefined && name.toLowerCase() !== 'transfer-encoding') {
+            res.setHeader(name, value);
+          }
+        }
+        proxyResponse.pipe(res);
+      }
+    );
+    proxyRequest.on('error', (error) => {
+      console.error('Firebase auth proxy failed:', error);
+      if (!res.headersSent) res.status(502).send('Firebase authentication proxy error');
+      else res.end();
+    });
+    req.pipe(proxyRequest);
+  });
+
+  app.use(express.json());
+
+  app.get('/api/genres', async (req, res) => {
+    const lang = normalizeLanguageCode(
+      typeof req.query.lang === 'string' ? req.query.lang : undefined
+    );
+    if (hasTmdbConfig()) {
+      try {
+        const [movieGenres, tvGenres] = await Promise.all([
+          fetchTmdb<{ genres: { id: number; name: string }[] }>(
+            '/genre/movie/list',
+            {},
+            lang
+          ),
+          fetchTmdb<{ genres: { id: number; name: string }[] }>(
+            '/genre/tv/list',
+            {},
+            lang
+          ),
+        ]);
+        const merged = new Map<number, string>();
+        for (const g of [...movieGenres.genres, ...tvGenres.genres]) {
+          if (!merged.has(g.id)) merged.set(g.id, g.name);
+        }
+        return res.json({
+          genres: Array.from(merged.entries())
+            .map(([id, name]) => ({ id, name }))
+            .slice(0, 12),
+        });
+      } catch {
+        // Fallback to Portuguese seed genres
+      }
+    }
+    return res.json({ genres: PORTUGUESE_GENRES });
+  });
+
+  const categoriesCache = new Map<
+    string,
+    { expiresAt: number; shelves: CategoryShelfData[]; source: 'tmdb' | 'curated' }
+  >();
+
+  app.get('/api/categories', async (req, res) => {
+    const scope = normalizeCategoryScope(
+      typeof req.query.scope === 'string' ? req.query.scope : 'all'
+    );
+    const lang = normalizeLanguageCode(
+      typeof req.query.lang === 'string' ? req.query.lang : undefined
+    );
+    const cacheKey = `${scope}:${lang}`;
+    const cached = categoriesCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json({
+        scope,
+        shelves: cached.shelves,
+        source: cached.source,
+      });
+    }
+
+    const seedShelves = buildSeedCategoryShelves(scope);
+
+    if (hasTmdbConfig()) {
+      try {
+        interface TmdbListResponse {
+          results: TmdbRawItem[];
+        }
+        const configs = getCategoriesForScope(scope);
+
+        const fetchDiscoverCandidates = async (
+          mediaType: 'movie' | 'tv',
+          params: Record<string, string | number>
+        ): Promise<MediaItem[]> => {
+          const [p1, p2] = await Promise.all([
+            fetchTmdb<TmdbListResponse>(
+              `/discover/${mediaType}`,
+              { ...params, page: 1 },
+              lang
+            ).catch(() => ({ results: [] })),
+            fetchTmdb<TmdbListResponse>(
+              `/discover/${mediaType}`,
+              { ...params, page: 2 },
+              lang
+            ).catch(() => ({ results: [] })),
+          ]);
+          return [...p1.results, ...p2.results]
+            .filter((r) => Boolean(r?.id && r.poster_path))
+            .map((r) => mapTmdbItem(r, mediaType));
+        };
+
+        const rawShelves: CategoryShelfData[] = await Promise.all(
+          configs.map(async (cat, idx) => {
+            const seedMatch = seedShelves[idx]?.items ?? [];
+
+            if (scope === 'movie') {
+              const mapped = await fetchDiscoverCandidates('movie', {
+                with_genres: cat.movieGenreExpr,
+                'vote_count.gte': 120,
+                sort_by: 'popularity.desc',
+              });
+              return {
+                id: cat.id,
+                title: cat.title,
+                items: mapped.length > 0 ? mapped : seedMatch,
+              };
+            }
+
+            if (scope === 'tv') {
+              const mapped = await fetchDiscoverCandidates('tv', {
+                with_genres: cat.tvGenreExpr,
+                without_genres: '10763,10764,10767',
+                'vote_count.gte': 100,
+                sort_by: 'popularity.desc',
+              });
+              return {
+                id: cat.id,
+                title: cat.title,
+                items: mapped.length > 0 ? mapped : seedMatch,
+              };
+            }
+
+            const [movies, tv] = await Promise.all([
+              fetchDiscoverCandidates('movie', {
+                with_genres: cat.movieGenreExpr,
+                'vote_count.gte': 120,
+                sort_by: 'popularity.desc',
+              }),
+              fetchDiscoverCandidates('tv', {
+                with_genres: cat.tvGenreExpr,
+                without_genres: '10763,10764,10767',
+                'vote_count.gte': 100,
+                sort_by: 'popularity.desc',
+              }),
+            ]);
+
+            const merged = interleaveMediaLists(movies, tv, 36);
+            return {
+              id: cat.id,
+              title: cat.title,
+              items: merged.length > 0 ? merged : seedMatch,
+            };
+          })
+        );
+
+        const nonEmpty = deduplicateCategoryShelves(rawShelves, 14, 6);
+        if (nonEmpty.length > 0) {
+          categoriesCache.set(cacheKey, {
+            expiresAt: Date.now() + 10 * 60 * 1000,
+            shelves: nonEmpty,
+            source: 'tmdb',
+          });
+          return res.json({
+            scope,
+            shelves: nonEmpty,
+            source: 'tmdb',
+          });
+        }
+      } catch (err) {
+        console.warn('TMDB category shelves failed, using seed:', err);
+      }
+    }
+
+    return res.json({
+      scope,
+      shelves: seedShelves,
+      source: 'curated',
+    });
+  });
+
+  const recommendationsCache = new Map<
+    string,
+    { expiresAt: number; items: MediaItem[]; source: 'tmdb' | 'curated' }
+  >();
+
+  app.get('/api/recommendations', async (req, res) => {
+    const scope = normalizeCategoryScope(
+      typeof req.query.scope === 'string' ? req.query.scope : 'all'
+    );
+    const lang = normalizeLanguageCode(
+      typeof req.query.lang === 'string' ? req.query.lang : undefined
+    );
+    const genreList = String(req.query.genres || '')
+      .split(',')
+      .map((g) => Number(g.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0)
+      .slice(0, 3);
+    const excludeKeys = new Set(
+      String(req.query.exclude || '')
+        .split(',')
+        .map((k) => k.trim())
+        .filter(Boolean)
+        .slice(0, 30)
+    );
+
+    const genresKey = genreList.join('|');
+    const cacheKey = `${scope}:${lang}:${genresKey || 'trending'}`;
+    const cached = recommendationsCache.get(cacheKey);
+
+    if (cached && cached.expiresAt > Date.now()) {
+      const filtered = cached.items
+        .filter((item) => !excludeKeys.has(getMediaKey(item)))
+        .slice(0, 12);
+      if (filtered.length > 0) {
+        return res.json({
+          scope,
+          items: filtered,
+          source: cached.source,
+        });
+      }
+    }
+
+    if (hasTmdbConfig()) {
+      try {
+        interface TmdbListResponse {
+          results: TmdbRawItem[];
+        }
+
+        let candidates: MediaItem[] = [];
+        if (genreList.length > 0) {
+          const mapTvGenre = (id: number) =>
+            id === 28 || id === 12 ? 10759 : id === 878 || id === 14 ? 10765 : id;
+          const primaryMovieGenre = String(genreList[0]);
+          const primaryTvGenre = String(mapTvGenre(genreList[0]));
+
+          if (scope === 'movie') {
+            const data = await fetchTmdb<TmdbListResponse>(
+              '/discover/movie',
+              {
+                with_genres: primaryMovieGenre,
+                'vote_count.gte': 150,
+                sort_by: 'popularity.desc',
+                page: 1,
+              },
+              lang
+            );
+            candidates = data.results
+              .filter((r) => Boolean(r?.id && (r.backdrop_path || r.poster_path)))
+              .map((r) => mapTmdbItem(r, 'movie', lang));
+          } else if (scope === 'tv') {
+            const data = await fetchTmdb<TmdbListResponse>(
+              '/discover/tv',
+              {
+                with_genres: primaryTvGenre,
+                without_genres: '10763,10764,10767',
+                'vote_count.gte': 100,
+                sort_by: 'popularity.desc',
+                page: 1,
+              },
+              lang
+            );
+            candidates = data.results
+              .filter((r) => Boolean(r?.id && (r.backdrop_path || r.poster_path)))
+              .map((r) => mapTmdbItem(r, 'tv', lang));
+          } else {
+            const [mRes, tRes] = await Promise.all([
+              fetchTmdb<TmdbListResponse>(
+                '/discover/movie',
+                {
+                  with_genres: primaryMovieGenre,
+                  'vote_count.gte': 150,
+                  sort_by: 'popularity.desc',
+                  page: 1,
+                },
+                lang
+              ).catch(() => ({ results: [] })),
+              fetchTmdb<TmdbListResponse>(
+                '/discover/tv',
+                {
+                  with_genres: primaryTvGenre,
+                  without_genres: '10763,10764,10767',
+                  'vote_count.gte': 100,
+                  sort_by: 'popularity.desc',
+                  page: 1,
+                },
+                lang
+              ).catch(() => ({ results: [] })),
+            ]);
+            const movies = mRes.results
+              .filter((r) => Boolean(r?.id && (r.backdrop_path || r.poster_path)))
+              .map((r) => mapTmdbItem(r, 'movie', lang));
+            const tvs = tRes.results
+              .filter((r) => Boolean(r?.id && (r.backdrop_path || r.poster_path)))
+              .map((r) => mapTmdbItem(r, 'tv', lang));
+            candidates = interleaveMediaLists(movies, tvs, 20);
+          }
+        } else {
+          const endpoint =
+            scope === 'movie'
+              ? '/trending/movie/week'
+              : scope === 'tv'
+                ? '/trending/tv/week'
+                : '/trending/all/week';
+          const data = await fetchTmdb<TmdbListResponse>(endpoint, { page: 1 }, lang);
+          const fallbackType: MediaType | undefined =
+            scope === 'movie' ? 'movie' : scope === 'tv' ? 'tv' : undefined;
+          candidates = data.results
+            .filter(
+              (r) =>
+                Boolean(r?.id && (r.backdrop_path || r.poster_path)) &&
+                (r.media_type === 'movie' ||
+                  r.media_type === 'tv' ||
+                  fallbackType !== undefined)
+            )
+            .slice(0, 18)
+            .map((r) => mapTmdbItem(r, fallbackType, lang));
+        }
+
+        if (candidates.length > 0) {
+          const enriched = await enrichLogos(candidates, 10, lang);
+          recommendationsCache.set(cacheKey, {
+            expiresAt: Date.now() + 10 * 60 * 1000,
+            items: enriched,
+            source: 'tmdb',
+          });
+          return res.json({
+            scope,
+            items: enriched
+              .filter((item) => !excludeKeys.has(getMediaKey(item)))
+              .slice(0, 12),
+            source: 'tmdb',
+          });
+        }
+      } catch (err) {
+        console.warn('TMDB recommendations failed, using curated fallback:', err);
+      }
+    }
+
+    const seedProfile = createEmptyTasteProfile();
+    seedProfile.watchedKeys = Array.from(excludeKeys);
+    genreList.forEach((gid, idx) => {
+      seedProfile.genreScores[String(gid)] = (genreList.length - idx) * 6;
+    });
+    const fallbackItems = buildSeedRecommendations(
+      CURATED_CATALOG,
+      seedProfile,
+      scope,
+      10
+    );
+    return res.json({
+      scope,
+      items: fallbackItems,
+      source: 'curated',
+    });
+  });
+
+  app.get('/api/catalog', async (req, res) => {
+    const category = String(req.query.category || 'home');
+    const query = String(req.query.query || '').trim();
+    const genreParam = Number(req.query.genre || 0);
+    const page = Math.max(1, Number(req.query.page || 1));
+    const lang = normalizeLanguageCode(
+      typeof req.query.lang === 'string' ? req.query.lang : undefined
+    );
+
+    if (hasTmdbConfig()) {
+      try {
+        interface TmdbListResponse {
+          results: TmdbRawItem[];
+          page: number;
+          total_pages: number;
+        }
+
+        if (query.length > 0) {
+          const endpoint =
+            category === 'movie'
+              ? '/search/movie'
+              : category === 'tv'
+                ? '/search/tv'
+                : '/search/multi';
+          const fallbackType: MediaType | undefined =
+            category === 'movie' ? 'movie' : category === 'tv' ? 'tv' : undefined;
+
+          const data = await fetchTmdb<TmdbListResponse>(
+            endpoint,
+            { query, page },
+            lang
+          );
+          const items = data.results
+            .filter(
+              (r) =>
+                Boolean(r.id) &&
+                (r.media_type === 'movie' ||
+                  r.media_type === 'tv' ||
+                  fallbackType !== undefined)
+            )
+            .map((r) => mapTmdbItem(r, fallbackType));
+
+          return res.json({
+            items,
+            page: data.page || 1,
+            totalPages: Math.min(data.total_pages || 1, 20),
+            source: 'tmdb',
+          });
+        }
+
+        if (genreParam > 0) {
+          if (category === 'movie' || category === 'tv') {
+            const data = await fetchTmdb<TmdbListResponse>(
+              `/discover/${category}`,
+              {
+                with_genres: genreParam,
+                sort_by: 'popularity.desc',
+                page,
+              },
+              lang
+            );
+            return res.json({
+              items: data.results.map((r) => mapTmdbItem(r, category)),
+              page: data.page || 1,
+              totalPages: Math.min(data.total_pages || 1, 20),
+              source: 'tmdb',
+            });
+          }
+
+          // When browsing all types by genre, query both movies and TV series
+          const [moviesRes, tvRes] = await Promise.all([
+            fetchTmdb<TmdbListResponse>(
+              '/discover/movie',
+              {
+                with_genres: genreParam,
+                sort_by: 'popularity.desc',
+                page,
+              },
+              lang
+            ),
+            fetchTmdb<TmdbListResponse>(
+              '/discover/tv',
+              {
+                with_genres: genreParam,
+                sort_by: 'popularity.desc',
+                page,
+              },
+              lang
+            ),
+          ]);
+
+          const combined: MediaItem[] = [];
+          const maxLen = Math.max(moviesRes.results.length, tvRes.results.length);
+          for (let i = 0; i < maxLen; i++) {
+            if (moviesRes.results[i]) {
+              combined.push(mapTmdbItem(moviesRes.results[i], 'movie'));
+            }
+            if (tvRes.results[i]) {
+              combined.push(mapTmdbItem(tvRes.results[i], 'tv'));
+            }
+          }
+
+          return res.json({
+            items: combined,
+            page,
+            totalPages: Math.min(
+              Math.max(moviesRes.total_pages || 1, tvRes.total_pages || 1),
+              20
+            ),
+            source: 'tmdb',
+          });
+        }
+
+        if (category === 'movie') {
+          const data = await fetchTmdb<TmdbListResponse>('/movie/popular', { page }, lang);
+          return res.json({
+            items: data.results.map((r) => mapTmdbItem(r, 'movie')),
+            page: data.page || 1,
+            totalPages: Math.min(data.total_pages || 1, 20),
+            source: 'tmdb',
+          });
+        }
+
+        if (category === 'tv') {
+          const data = await fetchTmdb<TmdbListResponse>('/tv/popular', { page }, lang);
+          return res.json({
+            items: data.results.map((r) => mapTmdbItem(r, 'tv')),
+            page: data.page || 1,
+            totalPages: Math.min(data.total_pages || 1, 20),
+            source: 'tmdb',
+          });
+        }
+
+        const endpoint =
+          category === 'trending' ? '/trending/all/week' : '/trending/all/day';
+        const data = await fetchTmdb<TmdbListResponse>(endpoint, { page }, lang);
+        let items = data.results
+          .filter(
+            (r) =>
+              Boolean(r.id) && (r.media_type === 'movie' || r.media_type === 'tv')
+          )
+          .map((r) => mapTmdbItem(r));
+
+        if (category === 'home' && page === 1 && items.length > 0) {
+          items = await enrichLogos(items, 5, lang);
+        }
+
+        return res.json({
+          items,
+          page: data.page || 1,
+          totalPages: Math.min(data.total_pages || 1, 20),
+          source: 'tmdb',
+        });
+      } catch (err) {
+        console.warn('TMDB catalog request failed, using curated fallback:', err);
+      }
+    }
+
+    const mediaTypeFilter =
+      category === 'movie' ? 'movie' : category === 'tv' ? 'tv' : 'all';
+
+    let items = filterMediaCatalog(CURATED_CATALOG, {
+      mediaType: mediaTypeFilter,
+      genreId: genreParam > 0 ? genreParam : null,
+      query,
+    });
+
+    if (category === 'trending' && !query && genreParam <= 0) {
+      items = [...items].sort((a, b) => b.voteAverage - a.voteAverage);
+    }
+
+    return res.json({
+      items,
+      page: 1,
+      totalPages: 1,
+      source: 'curated',
+    });
+  });
+
+  app.get('/api/top10', async (req, res) => {
+    const rawType = String(req.query.type || 'all');
+    const type =
+      rawType === 'movie' || rawType === 'tv' ? rawType : 'all';
+    const lang = normalizeLanguageCode(
+      typeof req.query.lang === 'string' ? req.query.lang : undefined
+    );
+
+    if (hasTmdbConfig()) {
+      try {
+        interface TmdbListResponse {
+          results: TmdbRawItem[];
+        }
+        const data = await fetchTmdb<TmdbListResponse>(
+          `/trending/${type}/day`,
+          { page: 1 },
+          lang
+        );
+        const fallbackType: MediaType | undefined =
+          type === 'movie' ? 'movie' : type === 'tv' ? 'tv' : undefined;
+
+        const rawItems = data.results
+          .filter(
+            (r) =>
+              Boolean(r.id) &&
+              (r.media_type === 'movie' ||
+                r.media_type === 'tv' ||
+                fallbackType !== undefined)
+          )
+          .slice(0, 10)
+          .map((r) => mapTmdbItem(r, fallbackType, lang));
+
+        const enriched = await enrichLogos(rawItems, 10, lang);
+        const items = enriched.map((item) => ({
+          ...item,
+          backdropUrl: upgradeTmdbBackdropToOriginal(item.backdropUrl),
+        }));
+
+        return res.json({
+          items,
+          source: 'tmdb',
+        });
+      } catch (err) {
+        console.warn('TMDB top10 failed, using curated fallback:', err);
+      }
+    }
+
+    const filtered =
+      type === 'all'
+        ? CURATED_CATALOG
+        : CURATED_CATALOG.filter((item) => item.mediaType === type);
+    const items = [...filtered]
+      .sort((a, b) => b.voteAverage - a.voteAverage)
+      .slice(0, 10)
+      .map((item) => ({
+        ...item,
+        backdropUrl: upgradeTmdbBackdropToOriginal(item.backdropUrl),
+      }));
+
+    return res.json({
+      items,
+      source: 'curated',
+    });
+  });
+
+  app.get('/api/trailer/:type/:id', async (req, res) => {
+    const type: MediaType = req.params.type === 'tv' ? 'tv' : 'movie';
+    const id = Number(req.params.id);
+    const lang = normalizeLanguageCode(
+      typeof req.query.lang === 'string' ? req.query.lang : undefined
+    );
+
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID inválido' });
+    }
+
+    let title =
+      typeof req.query.title === 'string' && req.query.title.trim()
+        ? req.query.title.trim().slice(0, 140)
+        : undefined;
+    let originalTitle =
+      typeof req.query.originalTitle === 'string' && req.query.originalTitle.trim()
+        ? req.query.originalTitle.trim().slice(0, 140)
+        : undefined;
+
+    if ((!title || !originalTitle) && hasTmdbConfig()) {
+      try {
+        const raw = await fetchTmdb<TmdbRawItem>(`/${type}/${id}`, {}, lang);
+        title = title || raw.title || raw.name;
+        originalTitle = originalTitle || raw.original_title || raw.original_name;
+      } catch {
+        // Ignore TMDB lookup error and fall through to curated lookup
+      }
+    }
+
+    if (!title || !originalTitle) {
+      const curated = CURATED_CATALOG.find(
+        (entry) => entry.mediaType === type && entry.id === id
+      );
+      if (curated) {
+        title = title || curated.title;
+        originalTitle = originalTitle || curated.originalTitle;
+      }
+    }
+
+    const stream = await resolveDirectHdTrailer({
+      mediaType: type,
+      id,
+      title,
+      originalTitle,
+      lang,
+    });
+
+    return res.json({
+      streamUrl: stream?.streamUrl ?? null,
+      streamType: stream?.streamType ?? null,
+      qualityLabel: stream?.qualityLabel ?? null,
+      source: stream?.source ?? null,
+      matchedTitle: stream?.matchedTitle ?? null,
+    });
+  });
+
+  app.get('/api/platform/:slug', async (req, res) => {
+    const config = getPlatformBySlug(req.params.slug);
+    if (!config) {
+      return res.status(404).json({ error: 'Plataforma não encontrada' });
+    }
+    const lang = normalizeLanguageCode(
+      typeof req.query.lang === 'string' ? req.query.lang : undefined
+    );
+
+    const seedSections = splitSeedIntoPlatformSections(config.slug);
+
+    if (hasTmdbConfig()) {
+      try {
+        interface TmdbListResponse {
+          results: TmdbRawItem[];
+        }
+
+        const [networkTvRes, providerMoviesRes, providerTvRes] =
+          await Promise.all([
+            fetchTmdb<TmdbListResponse>(
+              '/discover/tv',
+              {
+                with_networks: config.tmdbNetworkIds,
+                without_genres: '10763,10764,10767',
+                'vote_count.gte': 120,
+                sort_by: 'popularity.desc',
+                page: 1,
+              },
+              lang
+            ).catch(() => ({ results: [] })),
+            fetchTmdb<TmdbListResponse>(
+              '/discover/movie',
+              {
+                with_watch_providers: config.tmdbWatchProviderId,
+                watch_region: config.watchRegion,
+                'vote_count.gte': 120,
+                sort_by: 'popularity.desc',
+                page: 1,
+              },
+              lang
+            ).catch(() => ({ results: [] })),
+            fetchTmdb<TmdbListResponse>(
+              '/discover/tv',
+              {
+                with_watch_providers: config.tmdbWatchProviderId,
+                watch_region: config.watchRegion,
+                without_genres: '10763,10764,10767',
+                'vote_count.gte': 80,
+                sort_by: 'vote_average.desc',
+                page: 1,
+              },
+              lang
+            ).catch(() => ({ results: [] })),
+          ]);
+
+        const mapUnique = (
+          rows: TmdbRawItem[],
+          forcedType: MediaType
+        ): MediaItem[] => {
+          const seen = new Set<string>();
+          const out: MediaItem[] = [];
+          for (const row of rows) {
+            if (!row?.id || !row.poster_path) continue;
+            const item = mapTmdbItem(row, forcedType);
+            const key = getMediaKey(item);
+            if (!seen.has(key)) {
+              seen.add(key);
+              out.push(item);
+            }
+          }
+          return out;
+        };
+
+        const tmdbOriginals = mapUnique(networkTvRes.results, 'tv');
+        const tmdbMovies = mapUnique(providerMoviesRes.results, 'movie');
+        const tmdbMoreTv = mapUnique(providerTvRes.results, 'tv');
+
+        const originals =
+          tmdbOriginals.length >= 6 ? tmdbOriginals.slice(0, 14) : seedSections.originals;
+        const highlights =
+          tmdbMovies.length >= 4
+            ? tmdbMovies.slice(0, 14)
+            : tmdbMoreTv.length >= 4
+              ? tmdbMoreTv.slice(0, 14)
+              : seedSections.highlights;
+
+        const exploreSeen = new Set<string>();
+        const explore: MediaItem[] = [];
+        const pool = [...tmdbOriginals, ...tmdbMovies, ...tmdbMoreTv, ...seedSections.explore];
+        for (const entry of pool) {
+          if (!entry.posterUrl) continue;
+          const key = getMediaKey(entry);
+          if (!exploreSeen.has(key)) {
+            exploreSeen.add(key);
+            explore.push(entry);
+          }
+        }
+
+        if (originals.length > 0 || highlights.length > 0 || explore.length > 0) {
+          return res.json({
+            platform: config,
+            originals,
+            highlights,
+            explore: explore.length > 0 ? explore.slice(0, 18) : seedSections.explore,
+            source: tmdbOriginals.length > 0 || tmdbMovies.length > 0 ? 'tmdb' : 'curated',
+          });
+        }
+      } catch (err) {
+        console.warn(`Platform catalog fetch failed for ${config.slug}:`, err);
+      }
+    }
+
+    return res.json({
+      platform: config,
+      originals: seedSections.originals,
+      highlights: seedSections.highlights,
+      explore: seedSections.explore,
+      source: 'curated',
+    });
+  });
+
+  app.get('/api/details/:type/:id', async (req, res) => {
+    const type: MediaType = req.params.type === 'tv' ? 'tv' : 'movie';
+    const id = Number(req.params.id);
+    const lang = normalizeLanguageCode(
+      typeof req.query.lang === 'string' ? req.query.lang : undefined
+    );
+
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID inválido' });
+    }
+
+    if (hasTmdbConfig()) {
+      try {
+        const shortLang = lang.split('-')[0];
+        const raw = await fetchTmdb<TmdbRawItem>(
+          `/${type}/${id}`,
+          {
+            append_to_response: 'credits,images,external_ids,videos',
+            include_image_language: `${shortLang},pt,en,null`,
+          },
+          lang
+        );
+        const mapped = mapTmdbItem(raw, type, lang);
+        const rawVideos = (raw as TmdbRawItem & { videos?: { results?: TmdbVideoCandidate[] } }).videos?.results;
+        const trailerYoutubeKey =
+          pickBestTmdbTrailer(rawVideos, shortLang) ??
+          CURATED_TRAILER_KEYS[`${type}:${id}`] ??
+          null;
+        return res.json({
+          item: {
+            ...mapped,
+            awards: resolveMediaAwards(mapped),
+            trailerYoutubeKey,
+          },
+          source: 'tmdb',
+        });
+      } catch {
+        // Fallback to curated catalog if present
+      }
+    }
+
+    const found = CURATED_CATALOG.find(
+      (item) => item.id === id && item.mediaType === type
+    );
+    if (!found) {
+      return res.status(404).json({ error: 'Título não encontrado' });
+    }
+
+    return res.json({
+      item: {
+        ...found,
+        awards: resolveMediaAwards(found),
+        trailerYoutubeKey: CURATED_TRAILER_KEYS[`${type}:${id}`] ?? null,
+      },
+      source: 'curated',
+    });
+  });
+
+  app.get('/api/tv/:id/season/:season', async (req, res) => {
+    const id = Number(req.params.id);
+    const season = Math.max(1, Number(req.params.season || 1));
+    const lang = normalizeLanguageCode(
+      typeof req.query.lang === 'string' ? req.query.lang : undefined
+    );
+
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID inválido' });
+    }
+
+    if (hasTmdbConfig()) {
+      try {
+        const data = await fetchTmdb<{
+          episodes?: {
+            episode_number: number;
+            name?: string;
+            overview?: string;
+            runtime?: number | null;
+          }[];
+        }>(`/tv/${id}/season/${season}`, {}, lang);
+
+        const episodes: EpisodeInfo[] = (data.episodes ?? []).map((ep) => ({
+          episodeNumber: ep.episode_number,
+          name: ep.name || `Episódio ${ep.episode_number}`,
+          overview: ep.overview || '',
+          runtime: ep.runtime ?? null,
+        }));
+
+        if (episodes.length > 0) {
+          return res.json({
+            seasonNumber: season,
+            episodes,
+            source: 'tmdb',
+          });
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
+    const show = CURATED_CATALOG.find(
+      (item) => item.id === id && item.mediaType === 'tv'
+    );
+    const seasonMeta = show?.seasons?.find((s) => s.seasonNumber === season);
+    const episodeCount = seasonMeta?.episodeCount ?? 10;
+
+    return res.json({
+      seasonNumber: season,
+      episodes: buildFallbackEpisodes(season, episodeCount),
+      source: 'curated',
+    });
+  });
+
+  const avatarPacksCache = new Map<
+    string,
+    {
+      expiresAt: number;
+      groups: {
+        id: string;
+        title: string;
+        avatars: {
+          id: string;
+          label: string;
+          character: string;
+          imageUrl: string;
+        }[];
+      }[];
+    }
+  >();
+
+  app.get('/api/tmdb/character-avatars', async (req, res) => {
+    const query = String(req.query.query || '').trim();
+    const lang = normalizeLanguageCode(
+      typeof req.query.lang === 'string' ? req.query.lang : undefined
+    );
+    const cacheKey = `${lang}:${query.toLowerCase()}`;
+    const cached = avatarPacksCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json({ groups: cached.groups, source: 'tmdb' });
+    }
+
+    if (!hasTmdbConfig()) {
+      return res.json({ groups: [], source: 'curated' });
+    }
+
+    interface TmdbCastRow {
+      id: number;
+      name?: string;
+      character?: string;
+      roles?: { character?: string }[];
+      profile_path?: string | null;
+      popularity?: number;
+    }
+
+    const fetchCreditsForTitle = async (
+      mediaType: MediaType,
+      tmdbId: number,
+      title: string,
+      limit: number
+    ) => {
+      try {
+        const endpoint =
+          mediaType === 'tv'
+            ? `/${mediaType}/${tmdbId}/aggregate_credits`
+            : `/${mediaType}/${tmdbId}/credits`;
+        const data = await fetchTmdb<{ cast?: TmdbCastRow[] }>(
+          endpoint,
+          {},
+          lang
+        ).catch(() =>
+          fetchTmdb<{ cast?: TmdbCastRow[] }>(
+            `/${mediaType}/${tmdbId}/credits`,
+            {},
+            lang
+          )
+        );
+        const seenProfiles = new Set<string>();
+        const avatars: {
+          id: string;
+          label: string;
+          character: string;
+          imageUrl: string;
+        }[] = [];
+
+        for (const row of data.cast ?? []) {
+          if (!row?.profile_path) continue;
+          if (seenProfiles.has(row.profile_path)) continue;
+          seenProfiles.add(row.profile_path);
+
+          const charName =
+            row.character?.trim() ||
+            row.roles?.[0]?.character?.trim() ||
+            row.name?.trim() ||
+            title;
+          const actorName = row.name?.trim() || charName;
+          avatars.push({
+            id: `${mediaType}-${tmdbId}-${row.id}`,
+            label: `${charName} (${actorName})`,
+            character: charName,
+            imageUrl: `https://image.tmdb.org/t/p/w300${row.profile_path}`,
+          });
+          if (avatars.length >= limit) break;
+        }
+
+        if (avatars.length === 0) return null;
+        return {
+          id: `${mediaType}-${tmdbId}`,
+          title,
+          avatars,
+        };
+      } catch {
+        return null;
+      }
+    };
+
+    try {
+      let groups: {
+        id: string;
+        title: string;
+        avatars: {
+          id: string;
+          label: string;
+          character: string;
+          imageUrl: string;
+        }[];
+      }[] = [];
+
+      if (query.length > 0) {
+        const searchRes = await fetchTmdb<{
+          results?: {
+            id: number;
+            media_type?: string;
+            title?: string;
+            name?: string;
+          }[];
+        }>('/search/multi', { query, page: 1 }, lang);
+
+        const matches = (searchRes.results ?? [])
+          .filter(
+            (r) =>
+              Boolean(r?.id) &&
+              (r.media_type === 'movie' || r.media_type === 'tv')
+          )
+          .slice(0, 4);
+
+        const resolved = await Promise.all(
+          matches.map((m) =>
+            fetchCreditsForTitle(
+              m.media_type === 'tv' ? 'tv' : 'movie',
+              m.id,
+              m.title || m.name || query,
+              15
+            )
+          )
+        );
+        groups = resolved.filter(
+          (g): g is NonNullable<typeof g> => Boolean(g)
+        );
+      } else {
+        const PRESET_SHOWS: {
+          mediaType: MediaType;
+          id: number;
+          title: string;
+          limit: number;
+        }[] = [
+          { mediaType: 'tv', id: 94997, title: 'House of the Dragon', limit: 10 },
+          { mediaType: 'tv', id: 1399, title: 'Game of Thrones', limit: 10 },
+          { mediaType: 'tv', id: 100088, title: 'The Last of Us', limit: 9 },
+          { mediaType: 'movie', id: 438631, title: 'Dune', limit: 8 },
+          { mediaType: 'tv', id: 66732, title: 'Stranger Things', limit: 15 },
+          { mediaType: 'tv', id: 60574, title: 'Peaky Blinders', limit: 6 },
+          { mediaType: 'tv', id: 1398, title: 'The Sopranos', limit: 7 },
+          { mediaType: 'movie', id: 671, title: 'Harry Potter', limit: 12 },
+        ];
+
+        const resolved = await Promise.all(
+          PRESET_SHOWS.map((show) =>
+            fetchCreditsForTitle(
+              show.mediaType,
+              show.id,
+              show.title,
+              show.limit
+            )
+          )
+        );
+        groups = resolved.filter(
+          (g): g is NonNullable<typeof g> => Boolean(g)
+        );
+      }
+
+      if (groups.length > 0) {
+        avatarPacksCache.set(cacheKey, {
+          expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+          groups,
+        });
+      }
+      return res.json({ groups, source: 'tmdb' });
+    } catch {
+      return res.json({ groups: [], source: 'curated' });
+    }
+  });
+
+  app.get('/api/title-logo', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl) {
+      return res.status(400).end();
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return res.status(400).end();
+    }
+
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.hostname !== 'image.tmdb.org' ||
+      parsed.username ||
+      parsed.password ||
+      !parsed.pathname.startsWith('/t/p/') ||
+      !/\.png$/i.test(parsed.pathname)
+    ) {
+      return res.status(400).end();
+    }
+
+    try {
+      const upstream = await fetch(parsed.toString(), {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!upstream.ok) {
+        return res.status(502).end();
+      }
+      const contentType = upstream.headers.get('content-type') || '';
+      if (!contentType.startsWith('image/')) {
+        return res.status(415).end();
+      }
+      const arrayBuf = await upstream.arrayBuffer();
+      if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > 4_000_000) {
+        return res.status(502).end();
+      }
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.send(Buffer.from(arrayBuf));
+    } catch {
+      return res.status(502).end();
+    }
+  });
+
+  app.post('/api/stremio/inspect', async (req, res) => {
+    const rawUrl =
+      typeof req.body?.manifestUrl === 'string' ? req.body.manifestUrl : '';
+
+    let normalizedUrl: string;
+    try {
+      normalizedUrl = normalizeStremioManifestUrl(rawUrl);
+    } catch (err) {
+      return res.status(400).json({
+        error: err instanceof Error ? err.message : 'URL do addon inválida.',
+      });
+    }
+
+    try {
+      const manifestRaw = await fetchExternalJsonSafe<unknown>(normalizedUrl);
+      const addon = parseStremioManifest(manifestRaw, normalizedUrl);
+      return res.json({ addon });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível ler o manifesto do addon.';
+      return res.status(422).json({
+        error: `Falha ao conectar com o addon (${message}).`,
+      });
+    }
+  });
+
+  app.post('/api/stremio/streams', async (req, res) => {
+    const body = req.body ?? {};
+    const mediaType: MediaType = body.mediaType === 'tv' ? 'tv' : 'movie';
+    const tmdbId = Number(body.tmdbId);
+    const season = Math.max(1, Math.floor(Number(body.season || 1)));
+    const episode = Math.max(1, Math.floor(Number(body.episode || 1)));
+    let imdbId =
+      typeof body.imdbId === 'string' && /^tt\d+$/i.test(body.imdbId.trim())
+        ? body.imdbId.trim()
+        : undefined;
+
+    if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
+      return res.status(400).json({ error: 'TMDB ID inválido.' });
+    }
+
+    const rawAddons = Array.isArray(body.addons) ? body.addons.slice(0, 10) : [];
+    if (rawAddons.length === 0) {
+      return res.json({ streams: [], statuses: [], imdbId });
+    }
+
+    if (!imdbId && hasTmdbConfig()) {
+      try {
+        const ext = await fetchTmdb<{ imdb_id?: string | null }>(
+          `/${mediaType}/${tmdbId}/external_ids`
+        );
+        if (ext.imdb_id && /^tt\d+$/i.test(ext.imdb_id)) {
+          imdbId = ext.imdb_id;
+        }
+      } catch {
+        // Proceed with Cinemeta fallback or tmdb: prefix
+      }
+    }
+
+    const stremioType = mediaType === 'tv' ? 'series' : 'movie';
+
+    const imdbCacheKey = `${stremioType}:${tmdbId}`;
+    if (!imdbId) {
+      const cachedImdb = stremioImdbCache.get(imdbCacheKey);
+      if (cachedImdb && Date.now() < cachedImdb.expiresAt) {
+        imdbId = cachedImdb.imdbId;
+      }
+    }
+
+    if (!imdbId && typeof body.title === 'string' && body.title.trim()) {
+      try {
+        const cleanTitle = body.title.trim().slice(0, 120);
+        const cinemetaUrl = `https://v3-cinemeta.strem.io/catalog/${stremioType}/top/search=${encodeURIComponent(
+          cleanTitle
+        )}.json`;
+        const metaRes = await fetchExternalJsonSafe<{
+          metas?: { id?: string; imdb_id?: string }[];
+        }>(cinemetaUrl);
+        const firstId =
+          metaRes.metas?.[0]?.imdb_id || metaRes.metas?.[0]?.id || '';
+        if (/^tt\d+$/i.test(firstId)) {
+          imdbId = firstId;
+          stremioImdbCache.set(imdbCacheKey, {
+            imdbId,
+            expiresAt: Date.now() + 60 * 60 * 1000,
+          });
+        }
+      } catch {
+        // Proceed without IMDb fallback if Cinemeta is unreachable
+      }
+    } else if (imdbId) {
+      stremioImdbCache.set(imdbCacheKey, {
+        imdbId,
+        expiresAt: Date.now() + 60 * 60 * 1000,
+      });
+    }
+    const allStreams: StremioStreamItem[] = [];
+    const statuses: StremioAddonStreamStatus[] = [];
+
+    await Promise.all(
+      rawAddons.map(async (rawAddon: unknown) => {
+        if (!rawAddon || typeof rawAddon !== 'object') return;
+        const entry = rawAddon as Record<string, unknown>;
+        const addonId =
+          typeof entry.id === 'string' ? entry.id.slice(0, 120) : 'addon';
+        const addonName =
+          typeof entry.name === 'string' ? entry.name.slice(0, 80) : addonId;
+        const baseUrl = sanitizeHttpUrl(entry.baseUrl)?.replace(/\/+$/, '');
+        const idPrefixes = Array.isArray(entry.idPrefixes)
+          ? entry.idPrefixes.filter((p): p is string => typeof p === 'string')
+          : ['tt'];
+
+        if (!baseUrl) {
+          statuses.push({
+            addonId,
+            addonName,
+            status: 'error',
+            count: 0,
+            error: 'URL do addon inválida',
+          });
+          return;
+        }
+
+        const candidateIds = buildStremioVideoIds({
+          mediaType,
+          tmdbId,
+          imdbId,
+          season,
+          episode,
+          idPrefixes,
+        });
+
+        if (candidateIds.length === 0) {
+          statuses.push({
+            addonId,
+            addonName,
+            status: 'empty',
+            count: 0,
+            error: 'IMDb ID indisponível para este título',
+          });
+          return;
+        }
+
+        let foundStreams: StremioStreamItem[] = [];
+        let lastError: string | undefined;
+
+        for (const videoId of candidateIds) {
+          const streamUrl = `${baseUrl}/stream/${stremioType}/${encodeURIComponent(
+            videoId
+          )}.json`;
+          const cached = stremioStreamResponseCache.get(streamUrl);
+          if (cached && Date.now() < cached.expiresAt) {
+            foundStreams = cached.streams.map((s) => ({
+              ...s,
+              addonId,
+              addonName,
+            }));
+            if (foundStreams.length > 0) break;
+          }
+          try {
+            const payload = await fetchExternalJsonSafe<{ streams?: unknown[] }>(
+              streamUrl
+            );
+            const rawList = Array.isArray(payload.streams)
+              ? payload.streams
+              : [];
+            const normalized = rawList
+              .map((s, idx) =>
+                normalizeStremioStream(s, { id: addonId, name: addonName }, idx)
+              )
+              .filter((s): s is StremioStreamItem => Boolean(s));
+            if (normalized.length > 0) {
+              if (stremioStreamResponseCache.size >= 120) {
+                const firstKey = stremioStreamResponseCache.keys().next().value;
+                if (firstKey) stremioStreamResponseCache.delete(firstKey);
+              }
+              stremioStreamResponseCache.set(streamUrl, {
+                streams: normalized,
+                expiresAt: Date.now() + 5 * 60 * 1000,
+              });
+              foundStreams = normalized;
+              break;
+            }
+          } catch (err) {
+            lastError = err instanceof Error ? err.message : 'Falha na consulta';
+          }
+        }
+
+        if (foundStreams.length > 0) {
+          allStreams.push(...foundStreams);
+          statuses.push({
+            addonId,
+            addonName,
+            status: 'ok',
+            count: foundStreams.length,
+          });
+        } else if (lastError) {
+          statuses.push({
+            addonId,
+            addonName,
+            status: 'error',
+            count: 0,
+            error: lastError,
+          });
+        } else {
+          statuses.push({
+            addonId,
+            addonName,
+            status: 'empty',
+            count: 0,
+          });
+        }
+      })
+    );
+
+    return res.json({
+      streams: allStreams,
+      statuses,
+      imdbId,
+    });
+  });
+
+  const stremioImdbCache = new Map<string, { imdbId: string; expiresAt: number }>();
+  const stremioStreamResponseCache = new Map<
+    string,
+    { streams: StremioStreamItem[]; expiresAt: number }
+  >();
+  const torrentStreamManager = new TorrentStreamManager();
+  const compatHlsManager = new CompatHlsManager();
+
+  app.head('/api/stremio/torrent-stream/:infoHash', (req, res) => {
+    void torrentStreamManager.handleHttpStream(req, res);
+  });
+  app.head('/api/stremio/torrent-stream/:infoHash/:filename', (req, res) => {
+    void torrentStreamManager.handleHttpStream(req, res);
+  });
+  app.get('/api/stremio/torrent-stream/:infoHash', (req, res) => {
+    void torrentStreamManager.handleHttpStream(req, res);
+  });
+  app.get('/api/stremio/torrent-stream/:infoHash/:filename', (req, res) => {
+    void torrentStreamManager.handleHttpStream(req, res);
+  });
+
+  async function fetchExternalStreamSafe(
+    rawUrl: string,
+    method: 'GET' | 'HEAD',
+    rangeHeader: string | undefined,
+    abortSignal: AbortSignal,
+    redirectsLeft = 3
+  ): Promise<Response> {
+    const safeUrl = await assertPublicHttpUrl(rawUrl);
+    const reqHeaders: Record<string, string> = {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      Accept: '*/*',
+      'Accept-Encoding': 'identity',
+    };
+    if (rangeHeader) {
+      reqHeaders.Range = rangeHeader;
+    }
+
+    const upstream = await fetch(safeUrl.toString(), {
+      method,
+      headers: reqHeaders,
+      redirect: 'manual',
+      signal: abortSignal,
+    });
+
+    if (
+      upstream.status >= 300 &&
+      upstream.status < 400 &&
+      upstream.headers.get('location') &&
+      redirectsLeft > 0
+    ) {
+      try {
+        await upstream.body?.cancel();
+      } catch {
+        // Ignore upstream body cancel error on redirect
+      }
+      const nextUrl = new URL(upstream.headers.get('location')!, safeUrl).toString();
+      return fetchExternalStreamSafe(
+        nextUrl,
+        method,
+        rangeHeader,
+        abortSignal,
+        redirectsLeft - 1
+      );
+    }
+
+    return upstream;
+  }
+
+  async function resolvePublicMediaUrlForFfmpeg(
+    rawUrl: string,
+    redirectsLeft = 3
+  ): Promise<string> {
+    const safeUrl = await assertPublicHttpUrl(rawUrl);
+    try {
+      const probeRes = await fetch(safeUrl.toString(), {
+        method: 'HEAD',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: '*/*',
+        },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (
+        probeRes.status >= 300 &&
+        probeRes.status < 400 &&
+        probeRes.headers.get('location') &&
+        redirectsLeft > 0
+      ) {
+        const nextUrl = new URL(
+          probeRes.headers.get('location')!,
+          safeUrl
+        ).toString();
+        return resolvePublicMediaUrlForFfmpeg(nextUrl, redirectsLeft - 1);
+      }
+    } catch {
+      // Keep original validated public URL if HEAD is unsupported
+    }
+    return safeUrl.toString();
+  }
+
+  const soloPlaybackSecret = process.env.STREAM_PROXY_SECRET?.trim()
+    ? crypto.createHash('sha256').update(process.env.STREAM_PROXY_SECRET).digest()
+    : crypto.randomBytes(32);
+
+  function issueSoloPlaybackToken(uid: string): string {
+    const payload = Buffer.from(
+      JSON.stringify({
+        v: 1,
+        scope: 'solo',
+        uid,
+        exp: Date.now() + 12 * 60 * 60 * 1000,
+      }),
+      'utf8'
+    ).toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', soloPlaybackSecret)
+      .update(payload)
+      .digest('base64url');
+    return `${payload}.${sig}`;
+  }
+
+  function verifySoloPlaybackToken(token: string): { uid: string } | null {
+    if (!token || !token.includes('.')) return null;
+    const [payload, sig] = token.split('.');
+    if (!payload || !sig) return null;
+    try {
+      const expectedSig = crypto
+        .createHmac('sha256', soloPlaybackSecret)
+        .update(payload)
+        .digest('base64url');
+      const sigBuf = Buffer.from(sig, 'utf8');
+      const expectedBuf = Buffer.from(expectedSig, 'utf8');
+      if (
+        sigBuf.length !== expectedBuf.length ||
+        !crypto.timingSafeEqual(sigBuf, expectedBuf)
+      ) {
+        return null;
+      }
+      const parsed = JSON.parse(
+        Buffer.from(payload, 'base64url').toString('utf8')
+      ) as { v?: number; scope?: string; uid?: string; exp?: number };
+      if (
+        parsed.v !== 1 ||
+        parsed.scope !== 'solo' ||
+        typeof parsed.uid !== 'string' ||
+        !parsed.uid ||
+        typeof parsed.exp !== 'number' ||
+        Date.now() > parsed.exp
+      ) {
+        return null;
+      }
+      return { uid: parsed.uid };
+    } catch {
+      return null;
+    }
+  }
+
+  async function authenticateStremioUser(
+    req: express.Request,
+    res: express.Response
+  ): Promise<{ uid: string; name?: string } | null> {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice('Bearer '.length).trim();
+      try {
+        return await verifyFirebaseIdToken(token);
+      } catch (err) {
+        res.status(401).json({
+          error:
+            err instanceof Error ? err.message : 'Token de sessão inválido.',
+        });
+        return null;
+      }
+    }
+    if (process.env.NODE_ENV !== 'production') {
+      return { uid: 'dev-solo-user', name: 'Dev' };
+    }
+    res.status(401).json({ error: 'Autenticação obrigatória.' });
+    return null;
+  }
+
+  async function proxyMediaRequest(params: {
+    req: express.Request;
+    res: express.Response;
+    targetUrl: string;
+    proxyBasePath: string;
+    token: string;
+  }): Promise<void> {
+    const { req, res, targetUrl, proxyBasePath, token } = params;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30_000);
+    const onClose = () => {
+      controller.abort();
+    };
+    req.on('close', onClose);
+
+    try {
+      const upstream = await fetchExternalStreamSafe(
+        targetUrl,
+        req.method === 'HEAD' ? 'HEAD' : 'GET',
+        typeof req.headers.range === 'string' ? req.headers.range : undefined,
+        controller.signal
+      );
+      clearTimeout(timeoutId);
+
+      const rawContentType = upstream.headers.get('content-type') || '';
+      if (/^text\/html/i.test(rawContentType)) {
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // Ignore
+        }
+        res
+          .status(415)
+          .json({ error: 'Destino retornou HTML em vez de fluxo de vídeo.' });
+        return;
+      }
+
+      if (!upstream.ok && upstream.status !== 206) {
+        res
+          .status(upstream.status)
+          .json({ error: `Origem retornou HTTP ${upstream.status}` });
+        return;
+      }
+
+      const resolvedUpstreamUrl = upstream.url || targetUrl;
+      const inferredMime = inferMediaMimeType(
+        resolvedUpstreamUrl,
+        rawContentType
+      );
+      const rawLength = Number(upstream.headers.get('content-length') || 0);
+      const shouldRewriteM3u8 =
+        req.method === 'GET' &&
+        Boolean(upstream.body) &&
+        isM3u8Response(resolvedUpstreamUrl, inferredMime) &&
+        (!rawLength || rawLength <= 2 * 1024 * 1024);
+
+      if (shouldRewriteM3u8 && upstream.body) {
+        const playlistText = await upstream.text();
+        const rewritten = rewriteM3u8PlaylistUrls(
+          playlistText,
+          resolvedUpstreamUrl,
+          (resolvedTargetUrl) =>
+            `${proxyBasePath}?token=${encodeURIComponent(
+              token
+            )}&url=${encodeURIComponent(resolvedTargetUrl)}`
+        );
+        res.status(200);
+        res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.send(rewritten);
+        return;
+      }
+
+      res.status(upstream.status);
+      const copyHeaders = [
+        'content-length',
+        'content-range',
+        'accept-ranges',
+        'etag',
+        'last-modified',
+      ];
+      for (const h of copyHeaders) {
+        const val = upstream.headers.get(h);
+        if (val) res.setHeader(h, val);
+      }
+      if (inferredMime) {
+        res.setHeader('Content-Type', inferredMime);
+      }
+      if (!res.getHeader('accept-ranges')) {
+        res.setHeader('Accept-Ranges', 'bytes');
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      if (req.method === 'HEAD' || !upstream.body) {
+        res.end();
+        return;
+      }
+
+      const nodeStream = Readable.fromWeb(
+        upstream.body as unknown as WebReadableStream<Uint8Array>
+      );
+      nodeStream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(502).end();
+        } else {
+          res.destroy();
+        }
+      });
+      res.on('close', () => {
+        nodeStream.destroy();
+      });
+      nodeStream.pipe(res);
+    } catch (err) {
+      clearTimeout(timeoutId);
+      if (!res.headersSent) {
+        res.status(502).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Falha ao transferir stream pela ponte segura REFLIX.',
+        });
+      }
+    } finally {
+      req.off('close', onClose);
+    }
+  }
+
+  async function resolveInputUrlForCompatHls(
+    rawSourceUrl: string
+  ): Promise<string> {
+    const localPort = Number(process.env.PORT || 3000);
+    if (rawSourceUrl.startsWith('/api/stremio/stream-proxy')) {
+      const parsedProxy = new URL(rawSourceUrl, 'http://reflix.local');
+      const unwrapped = parsedProxy.searchParams.get('url') || '';
+      if (!unwrapped) {
+        throw new Error('URL de origem ausente.');
+      }
+      return resolvePublicMediaUrlForFfmpeg(unwrapped);
+    }
+    if (
+      /^\/api\/stremio\/torrent-stream\/(?:[a-fA-F0-9]{40}|[a-zA-Z2-7]{32})(?:\/[^?#\s]*)?(?:\?[^#\s]*)?$/.test(
+        rawSourceUrl
+      )
+    ) {
+      return `http://127.0.0.1:${localPort}${rawSourceUrl}`;
+    }
+    if (
+      process.env.NODE_ENV !== 'production' &&
+      rawSourceUrl === '/api/dev/sample-video'
+    ) {
+      return `http://127.0.0.1:${localPort}/api/dev/sample-video`;
+    }
+    return resolvePublicMediaUrlForFfmpeg(rawSourceUrl);
+  }
+
+  // Stremio Addon Proxy & H.264 Compat-HLS Routes
+  app.post('/api/stremio/proxy-token', async (req, res) => {
+    const user = await authenticateStremioUser(req, res);
+    if (!user) return;
+    return res.json({ token: issueSoloPlaybackToken(user.uid) });
+  });
+
+  async function handleSoloStremioStreamProxy(
+    req: express.Request,
+    res: express.Response
+  ) {
+    const token = typeof req.query.token === 'string' ? req.query.token : '';
+    const targetUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    const claims = verifySoloPlaybackToken(token);
+    if (!claims) {
+      return res.status(401).json({ error: 'Token de playback inválido ou expirado.' });
+    }
+    if (!targetUrl) {
+      return res.status(400).json({ error: 'URL de mídia ausente.' });
+    }
+    await proxyMediaRequest({
+      req,
+      res,
+      targetUrl,
+      proxyBasePath: '/api/stremio/stream-proxy',
+      token,
+    });
+  }
+
+  app.head('/api/stremio/stream-proxy', (req, res) => {
+    void handleSoloStremioStreamProxy(req, res);
+  });
+  app.get('/api/stremio/stream-proxy', (req, res) => {
+    void handleSoloStremioStreamProxy(req, res);
+  });
+
+  app.post('/api/stremio/compat-hls/start', async (req, res) => {
+    const user = await authenticateStremioUser(req, res);
+    if (!user) return;
+    const body = req.body ?? {};
+    const rawSourceUrl =
+      typeof body.sourceUrl === 'string' ? body.sourceUrl.trim() : '';
+    if (!rawSourceUrl || rawSourceUrl.length > 2048) {
+      return res.status(400).json({ error: 'URL do stream ausente ou inválida.' });
+    }
+    const startSec =
+      typeof body.startSec === 'number' && Number.isFinite(body.startSec)
+        ? Math.max(0, Math.floor(body.startSec))
+        : 0;
+
+    let resolvedInputUrl: string;
+    try {
+      resolvedInputUrl = await resolveInputUrlForCompatHls(rawSourceUrl);
+    } catch (err) {
+      return res.status(400).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Fonte de vídeo não permitida para transcodificação.',
+      });
+    }
+
+    const soloScopeKey = `solo:${user.uid}`;
+    const soloToken = issueSoloPlaybackToken(user.uid);
+    try {
+      const session = await compatHlsManager.ensureSession({
+        scopeKey: soloScopeKey,
+        resolvedInputUrl,
+        startSec,
+      });
+      await session.readyPromise;
+      return res.json({
+        playlistUrl: `/api/stremio/compat-hls/${encodeURIComponent(
+          session.id
+        )}/index.m3u8?token=${encodeURIComponent(soloToken)}`,
+        startOffsetSec: session.startSec,
+        mode: session.strategyMode,
+      });
+    } catch (err) {
+      return res.status(502).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível preparar a transmissão compatível H.264.',
+      });
+    }
+  });
+
+  app.get('/api/stremio/compat-hls/:sessionId/index.m3u8', (req, res) => {
+    const token = typeof req.query.token === 'string' ? req.query.token : '';
+    const claims = verifySoloPlaybackToken(token);
+    if (!claims) {
+      return res.status(401).json({ error: 'Token inválido.' });
+    }
+    void compatHlsManager.servePlaylist({
+      sessionId: req.params.sessionId,
+      scopeKey: `solo:${claims.uid}`,
+      token,
+      playlistBasePath: `/api/stremio/compat-hls/${encodeURIComponent(
+        req.params.sessionId
+      )}`,
+      res,
+    });
+  });
+
+  app.get('/api/stremio/compat-hls/:sessionId/:segment', (req, res) => {
+    const token = typeof req.query.token === 'string' ? req.query.token : '';
+    const claims = verifySoloPlaybackToken(token);
+    if (!claims) {
+      return res.status(401).end();
+    }
+    void compatHlsManager.serveSegment({
+      sessionId: req.params.sessionId,
+      scopeKey: `solo:${claims.uid}`,
+      segmentName: req.params.segment,
+      res,
+    });
+  });
+
+  const isProd = process.env.NODE_ENV === 'production';
+  if (!isProd) {
+    app.get('/api/dev/sample-video', async (_req, res) => {
+      const samplePath = path.resolve(__dirname, '.playwright-cli/sample-4x3.mp4');
+      res.sendFile(samplePath, (err) => {
+        if (err && !res.headersSent) {
+          res.status(404).end();
+        }
+      });
+    });
+
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const PORT = Number(process.env.PORT || 3000);
+  const httpServer = http.createServer(app);
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    const auth = getTmdbAuth();
+    console.log(
+      `REFLIX server listening on http://localhost:${PORT} (TMDB: ${
+        auth.mode === 'none' ? 'curated-fallback' : `${auth.mode} via ${auth.envSource}`
+      })`
+    );
+  });
+
+  const shutdownTorrents = () => {
+    void torrentStreamManager.destroyAll();
+    void compatHlsManager.destroyAll();
+  };
+  process.once('SIGTERM', shutdownTorrents);
+  process.once('SIGINT', shutdownTorrents);
+}
+
+startServer();

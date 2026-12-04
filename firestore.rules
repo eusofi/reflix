@@ -1,0 +1,276 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: deny all access unless explicitly permitted below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailDocId(id) {
+      return id is string &&
+        id.size() >= 5 &&
+        id.size() <= 160 &&
+        id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedSignedIn() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email is string;
+    }
+
+    function isBootstrapOwnerEmail(email) {
+      return email is string &&
+        email.lower() in [
+          'pedrogabrielsoarez88@gmail.com',
+          'sofiasorteios1@gmail.com',
+          'sofiasorteios14@gmail.com'
+        ];
+    }
+
+    function isOwner() {
+      return isVerifiedSignedIn() && (
+        isBootstrapOwnerEmail(request.auth.token.email) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isAuthorizedUser() {
+      return isOwner() || (
+        isVerifiedSignedIn() &&
+        exists(/databases/$(database)/documents/allowed_users/$(request.auth.token.email.lower())) &&
+        get(/databases/$(database)/documents/allowed_users/$(request.auth.token.email.lower())).data.active == true
+      );
+    }
+
+    function isValidAllowedUser(data) {
+      return data.keys().hasAll([
+          'emailLower',
+          'role',
+          'active',
+          'addedByUid',
+          'addedByEmail',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'emailLower',
+          'displayName',
+          'role',
+          'active',
+          'addedByUid',
+          'addedByEmail',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidEmailDocId(data.emailLower) &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80)) &&
+        data.role is string &&
+        data.role in ['member', 'admin'] &&
+        data.active is bool &&
+        data.addedByUid is string &&
+        data.addedByUid.size() >= 1 &&
+        data.addedByUid.size() <= 128 &&
+        data.addedByEmail is string &&
+        data.addedByEmail.size() >= 5 &&
+        data.addedByEmail.size() <= 160 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'name',
+          'avatarId',
+          'isKids',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid',
+          'name',
+          'avatarId',
+          'avatarUrl',
+          'isKids',
+          'isLocked',
+          'pinHash',
+          'displayLanguage',
+          'subtitleLanguage',
+          'autoplayNextEpisode',
+          'autoplayPreviews',
+          'autoSkipIntro',
+          'dataUsage',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerUid is string &&
+        data.ownerUid == request.auth.uid &&
+        data.ownerUid.size() >= 1 &&
+        data.ownerUid.size() <= 128 &&
+        data.ownerUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 32 &&
+        data.avatarId is string &&
+        data.avatarId.size() >= 1 &&
+        data.avatarId.size() <= 64 &&
+        data.avatarId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (!('avatarUrl' in data) || data.avatarUrl == null || (
+          data.avatarUrl is string &&
+          data.avatarUrl.size() >= 30 &&
+          data.avatarUrl.size() <= 300 &&
+          data.avatarUrl.matches('^https://image\\.tmdb\\.org/t/p/(w185|w300|w500|original)/[a-zA-Z0-9_.\\-]+$')
+        )) &&
+        data.isKids is bool &&
+        (!('isLocked' in data) || data.isLocked is bool) &&
+        (!('pinHash' in data) || data.pinHash == null || (
+          data.pinHash is string &&
+          data.pinHash.size() == 64 &&
+          data.pinHash.matches('^[a-f0-9]{64}$')
+        )) &&
+        (!('isLocked' in data) || !data.isLocked || (
+          'pinHash' in data &&
+          data.pinHash is string &&
+          data.pinHash.size() == 64
+        )) &&
+        (!('displayLanguage' in data) || (
+          data.displayLanguage is string &&
+          data.displayLanguage.size() >= 2 &&
+          data.displayLanguage.size() <= 16 &&
+          data.displayLanguage.matches('^[a-z]{2}(-[A-Z]{2})?$')
+        )) &&
+        (!('subtitleLanguage' in data) || (
+          data.subtitleLanguage is string &&
+          data.subtitleLanguage.size() >= 2 &&
+          data.subtitleLanguage.size() <= 16 &&
+          data.subtitleLanguage.matches('^(off|[a-z]{2}(-[A-Z]{2})?)$')
+        )) &&
+        (!('autoplayNextEpisode' in data) || data.autoplayNextEpisode is bool) &&
+        (!('autoplayPreviews' in data) || data.autoplayPreviews is bool) &&
+        (!('autoSkipIntro' in data) || data.autoSkipIntro is bool) &&
+        (!('dataUsage' in data) || (
+          data.dataUsage is string &&
+          data.dataUsage.size() >= 3 &&
+          data.dataUsage.size() <= 10 &&
+          data.dataUsage in ['low', 'medium', 'high']
+        )) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isVerifiedSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list, create, update, delete: if false;
+    }
+
+    match /allowed_users/{emailKey} {
+      allow get: if isVerifiedSignedIn() &&
+        isValidEmailDocId(emailKey) && (
+          emailKey == request.auth.token.email.lower() ||
+          isOwner()
+        );
+      allow list: if isVerifiedSignedIn() &&
+        isBootstrapOwnerEmail(request.auth.token.email) &&
+        resource.data.addedByEmail == request.auth.token.email.lower();
+      allow create: if isVerifiedSignedIn() &&
+        isValidEmailDocId(emailKey) &&
+        isValidAllowedUser(incoming()) &&
+        incoming().emailLower == emailKey &&
+        incoming().addedByUid == request.auth.uid &&
+        incoming().addedByEmail == request.auth.token.email.lower() &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isOwner();
+      allow update: if isVerifiedSignedIn() &&
+        isValidEmailDocId(emailKey) &&
+        isValidAllowedUser(incoming()) &&
+        incoming().emailLower == existing().emailLower &&
+        incoming().addedByUid == existing().addedByUid &&
+        incoming().addedByEmail == existing().addedByEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'role',
+          'active',
+          'updatedAt'
+        ]) &&
+        isOwner();
+      allow delete: if isVerifiedSignedIn() &&
+        isValidEmailDocId(emailKey) &&
+        !isBootstrapOwnerEmail(emailKey) &&
+        isOwner();
+    }
+
+    match /users/{userId}/profiles/{profileId} {
+      allow get: if isVerifiedSignedIn() &&
+        isValidId(userId) &&
+        isValidId(profileId) &&
+        request.auth.uid == userId &&
+        (resource == null || existing().ownerUid == request.auth.uid) &&
+        isAuthorizedUser();
+      allow list: if isVerifiedSignedIn() &&
+        request.auth.uid == userId &&
+        resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedSignedIn() &&
+        isValidId(userId) &&
+        isValidId(profileId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAuthorizedUser();
+      allow update: if isVerifiedSignedIn() &&
+        isValidId(userId) &&
+        isValidId(profileId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'avatarId',
+          'avatarUrl',
+          'isKids',
+          'isLocked',
+          'pinHash',
+          'displayLanguage',
+          'subtitleLanguage',
+          'autoplayNextEpisode',
+          'autoplayPreviews',
+          'autoSkipIntro',
+          'dataUsage',
+          'updatedAt'
+        ]) &&
+        isAuthorizedUser();
+      allow delete: if isVerifiedSignedIn() &&
+        isValidId(userId) &&
+        isValidId(profileId) &&
+        request.auth.uid == userId &&
+        existing().ownerUid == request.auth.uid &&
+        isAuthorizedUser();
+    }
+  }
+}

@@ -1,0 +1,184 @@
+import { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { motion } from 'motion/react';
+import { useLanguage } from '../i18n/LanguageContext';
+import type { MediaItem } from '../types/media';
+import { getMediaKey } from '../utils/media';
+import {
+  EdgeFadeHorizontalRail,
+  type EdgeFadeHorizontalRailHandle,
+} from './EdgeFadeHorizontalRail';
+import { MediaPoster } from './MediaPoster';
+
+type TopTenFilter = 'all' | 'movie' | 'tv';
+
+interface TopTenSectionProps {
+  onSelect: (item: MediaItem) => void;
+}
+
+export function TopTenSection({ onSelect }: TopTenSectionProps) {
+  const { language, t } = useLanguage();
+  const [filter, setFilter] = useState<TopTenFilter>('all');
+  const [items, setItems] = useState<MediaItem[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const railRef = useRef<EdgeFadeHorizontalRailHandle>(null);
+
+  const filterOptions: { id: TopTenFilter; label: string }[] = [
+    { id: 'all', label: t.top10All },
+    { id: 'movie', label: t.top10Movies },
+    { id: 'tv', label: t.top10Series },
+  ];
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+
+    fetch(`/api/top10?type=${filter}&lang=${encodeURIComponent(language)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { items?: MediaItem[] } | null) => {
+        if (!active) return;
+        setItems((data?.items ?? []).slice(0, 10));
+      })
+      .catch(() => {
+        if (!active) return;
+        setItems([]);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [filter, language]);
+
+  return (
+    <section aria-labelledby="top10-heading" className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2
+            id="top10-heading"
+            className="font-display text-[20px] font-bold tracking-tight text-[#1d1d1f] dark:text-[#f2f3f5] sm:text-2xl"
+          >
+            {t.top10Title}
+          </h2>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div
+            role="group"
+            aria-label={t.top10Title}
+            className="glass-panel flex items-center gap-0.5 rounded-xl p-1"
+          >
+            {filterOptions.map((option) => {
+              const isSelected = filter === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => setFilter(option.id)}
+                  aria-pressed={isSelected}
+                  className={`relative rounded-lg px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#007aff] ${
+                    isSelected
+                      ? 'text-[#1d1d1f] dark:text-[#f2f3f5]'
+                      : 'text-[#6e6e73] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:text-[#f2f3f5]'
+                  }`}
+                >
+                  {isSelected && (
+                    <motion.span
+                      layoutId="top10-glass-pill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                      className="glass-active-pill absolute inset-0 rounded-lg"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10">{option.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="hidden sm:flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => railRef.current?.scrollByOffset(-1)}
+              aria-label="Rolar Top 10 para a esquerda"
+              className="glass-panel inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] transition-colors hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => railRef.current?.scrollByOffset(1)}
+              aria-label="Rolar Top 10 para a direita"
+              className="glass-panel inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] transition-colors hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
+            >
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="flex gap-4 overflow-hidden pb-2">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div
+              key={idx}
+              className="w-[222px] shrink-0 pl-[54px] sm:w-[260px] sm:pl-[64px]"
+            >
+              <div className="aspect-[2/3] animate-pulse rounded-[2px] bg-black/[0.07] ring-1 ring-black/[0.06] dark:bg-white/[0.07] dark:ring-white/[0.06]" />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <EdgeFadeHorizontalRail
+          railRef={railRef}
+          ariaLabel="Top 10 hoje"
+          fadeMode="adaptive"
+          scrollStepPx={520}
+          trackClassName="gap-4 sm:gap-5"
+        >
+          {items.map((item, idx) => {
+            const rank = idx + 1;
+            const isTen = rank === 10;
+            return (
+              <div
+                key={`top10-${filter}-${getMediaKey(item)}`}
+                className={`group relative snap-start shrink-0 ${
+                  isTen
+                    ? 'w-[248px] pl-[78px] sm:w-[288px] sm:pl-[90px] lg:w-[316px] lg:pl-[98px]'
+                    : 'w-[222px] pl-[54px] sm:w-[260px] sm:pl-[64px] lg:w-[284px] lg:pl-[70px]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`top10-rank-num pointer-events-none absolute bottom-0 z-10 select-none tabular-nums transition-transform duration-200 ease-out group-hover:-translate-y-0.5 ${
+                    isTen
+                      ? 'left-0 text-[74px] sm:text-[88px] lg:text-[96px]'
+                      : rank === 1
+                        ? 'left-1 text-[92px] sm:text-[108px] lg:text-[116px]'
+                        : 'left-0 text-[92px] sm:text-[108px] lg:text-[116px]'
+                  }`}
+                >
+                  {rank}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => onSelect(item)}
+                  aria-label={`#${rank} no Top 10: Assistir ${item.title}`}
+                  className="relative z-20 block aspect-[2/3] w-full overflow-hidden rounded-[2px] bg-[#18191d] ring-1 ring-black/[0.08] transition-all duration-200 ease-out hover:-translate-y-0.5 hover:ring-black/25 focus-visible:outline-2 focus-visible:outline-[#007aff] dark:ring-white/[0.12] dark:hover:ring-white/30"
+                >
+                  <MediaPoster
+                    item={item}
+                    className="h-full w-full transition-transform duration-300 ease-out group-hover:scale-[1.035]"
+                  />
+                </button>
+              </div>
+            );
+          })}
+        </EdgeFadeHorizontalRail>
+      )}
+    </section>
+  );
+}

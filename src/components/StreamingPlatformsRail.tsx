@@ -1,0 +1,84 @@
+import { useRef } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { STREAMING_PLATFORMS } from '../data/streamingPlatforms';
+import { useLanguage } from '../i18n/LanguageContext';
+import type { StreamingPlatformSlug } from '../types/media';
+import {
+  EdgeFadeHorizontalRail,
+  type EdgeFadeHorizontalRailHandle,
+} from './EdgeFadeHorizontalRail';
+
+interface StreamingPlatformsRailProps {
+  onSelectPlatform: (slug: StreamingPlatformSlug) => void;
+}
+
+export function StreamingPlatformsRail({
+  onSelectPlatform,
+}: StreamingPlatformsRailProps) {
+  const { t } = useLanguage();
+  const railRef = useRef<EdgeFadeHorizontalRailHandle>(null);
+
+  return (
+    <section aria-labelledby="platforms-heading" className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <h2
+          id="platforms-heading"
+          className="font-display text-[20px] font-bold tracking-tight text-[#1d1d1f] dark:text-[#f2f3f5] sm:text-2xl"
+        >
+          {t.platformsTitle}
+        </h2>
+
+        <div className="hidden items-center gap-1.5 sm:flex">
+          <button
+            type="button"
+            onClick={() => railRef.current?.scrollByOffset(-1)}
+            aria-label="Rolar plataformas para a esquerda"
+            className="glass-panel inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] transition-colors hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => railRef.current?.scrollByOffset(1)}
+            aria-label="Rolar plataformas para a direita"
+            className="glass-panel inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] transition-colors hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
+          >
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      <EdgeFadeHorizontalRail
+        railRef={railRef}
+        ariaLabel="Plataformas de streaming"
+        fadeMode="adaptive"
+        scrollStepPx={420}
+        trackClassName="gap-3 sm:gap-3.5"
+      >
+        {STREAMING_PLATFORMS.map((platform) => (
+          <button
+            key={platform.slug}
+            type="button"
+            onClick={() => onSelectPlatform(platform.slug)}
+            aria-label={`Explorar catálogo exclusivo ${platform.name}`}
+            data-platform-slug={platform.slug}
+            className="group relative aspect-[16/9.8] w-[264px] shrink-0 snap-start overflow-hidden rounded-[3px] bg-[#18191d] ring-1 ring-black/[0.08] transition-all duration-200 ease-out hover:-translate-y-0.5 hover:ring-black/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#007aff] dark:ring-white/[0.08] dark:hover:ring-white/30 sm:w-[316px] lg:w-[356px]"
+          >
+            <img
+              src={platform.bannerUrl}
+              alt={platform.name}
+              loading="lazy"
+              className="h-full w-full object-cover object-center transition-transform duration-300 ease-out group-hover:scale-[1.035]"
+            />
+
+            {/* Subtle top specular reflection + bottom edge depth */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-white/[0.04] transition-opacity duration-200 group-hover:opacity-75"
+            />
+          </button>
+        ))}
+      </EdgeFadeHorizontalRail>
+    </section>
+  );
+}

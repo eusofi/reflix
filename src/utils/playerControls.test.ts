@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildVideoFilterStyle,
+  clampBrightnessPercent,
+  clampVolumePercent,
+  computeSeekPercent,
+  formatPlayerTime,
+  getFillModeClass,
+  getFillModeLabel,
+  isAudioBoostActive,
+  isSameOriginOrMediaStreamUrl,
+  nextFillMode,
+  nextPlaybackRate,
+  parsePlayerPreferences,
+  volumePercentToGain,
+  volumePercentToNativeVolume,
+} from './playerControls';
+
+test('volume boost clamps between 0% and 500% and computes Web Audio gain', () => {
+  assert.equal(clampVolumePercent(-20), 0);
+  assert.equal(clampVolumePercent(100), 100);
+  assert.equal(clampVolumePercent(345.6), 346);
+  assert.equal(clampVolumePercent(900), 500);
+  assert.equal(clampVolumePercent(Number.NaN), 100);
+
+  assert.equal(volumePercentToGain(100), 1);
+  assert.equal(volumePercentToGain(250), 2.5);
+  assert.equal(volumePercentToGain(500), 5);
+  assert.equal(volumePercentToGain(400, true), 0);
+
+  assert.equal(volumePercentToNativeVolume(50), 0.5);
+  assert.equal(volumePercentToNativeVolume(350), 1);
+  assert.equal(volumePercentToNativeVolume(350, true), 0);
+
+  assert.equal(isAudioBoostActive(100), false);
+  assert.equal(isAudioBoostActive(101), true);
+  assert.equal(isAudioBoostActive(500, true), false);
+});
+
+test('brightness clamps between 40% and 200% and generates CSS filter', () => {
+  assert.equal(clampBrightnessPercent(10), 40);
+  assert.equal(clampBrightnessPercent(100), 100);
+  assert.equal(clampBrightnessPercent(155.4), 155);
+  assert.equal(clampBrightnessPercent(260), 200);
+  assert.equal(clampBrightnessPercent(Number.POSITIVE_INFINITY), 100);
+
+  assert.equal(buildVideoFilterStyle(100), 'brightness(1.00)');
+  assert.equal(buildVideoFilterStyle(150), 'brightness(1.50)');
+  assert.equal(buildVideoFilterStyle(40), 'brightness(0.40)');
+});
+
+test('fill screen modes cycle contain -> cover -> fill -> zoom -> contain with accurate labels and Tailwind classes', () => {
+  assert.equal(nextFillMode('contain'), 'cover');
+  assert.equal(nextFillMode('cover'), 'fill');
+  assert.equal(nextFillMode('fill'), 'zoom');
+  assert.equal(nextFillMode('zoom'), 'contain');
+
+  assert.equal(getFillModeLabel('contain'), 'Ajustar');
+  assert.equal(getFillModeLabel('cover'), 'Preencher');
+  assert.equal(getFillModeLabel('fill'), 'Esticar');
+  assert.equal(getFillModeLabel('zoom'), 'Zoom Cinema');
+
+  assert.equal(getFillModeClass('contain'), 'object-contain');
+  assert.equal(getFillModeClass('cover'), 'object-cover');
+  assert.equal(getFillModeClass('fill'), 'object-fill');
+  assert.equal(getFillModeClass('zoom'), 'object-cover scale-[1.14]');
+});
+
+test('playback rate cycling, time formatting, and seek percentage work cleanly', () => {
+  assert.equal(nextPlaybackRate(1), 1.25);
+  assert.equal(nextPlaybackRate(2), 0.5);
+  assert.equal(nextPlaybackRate(0.5), 0.75);
+
+  assert.equal(formatPlayerTime(0), '0:00');
+  assert.equal(formatPlayerTime(65), '1:05');
+  assert.equal(formatPlayerTime(3665), '1:01:05');
+  assert.equal(formatPlayerTime(-10), '0:00');
+
+  assert.equal(computeSeekPercent(30, 120), 25);
+  assert.equal(computeSeekPercent(150, 120), 100);
+  assert.equal(computeSeekPercent(10, 0), 0);
+});
+
+test('player preferences parser validates and clamps stored settings', () => {
+  assert.deepEqual(parsePlayerPreferences(null), {
+    volumePercent: 100,
+    brightnessPercent: 100,
+    fillMode: 'contain',
+  });
+
+  assert.deepEqual(
+    parsePlayerPreferences(
+      JSON.stringify({
+        volumePercent: 480,
+        brightnessPercent: 165,
+        fillMode: 'zoom',
+      })
+    ),
+    {
+      volumePercent: 480,
+      brightnessPercent: 165,
+      fillMode: 'zoom',
+    }
+  );
+
+  assert.deepEqual(
+    parsePlayerPreferences(
+      JSON.stringify({
+        volumePercent: 9999,
+        brightnessPercent: 5,
+        fillMode: 'invalid',
+      })
+    ),
+    {
+      volumePercent: 500,
+      brightnessPercent: 40,
+      fillMode: 'contain',
+    }
+  );
+});
+
+test('same-origin / blob URL detection handles relative, blob, and external URLs', () => {
+  assert.equal(isSameOriginOrMediaStreamUrl('blob:https://reflix.app/123'), true);
+  assert.equal(isSameOriginOrMediaStreamUrl('/api/dev/sample-video'), true);
+  assert.equal(
+    isSameOriginOrMediaStreamUrl('https://reflix.app/stream.mp4', 'https://reflix.app'),
+    true
+  );
+  assert.equal(
+    isSameOriginOrMediaStreamUrl('https://cdn.other.com/stream.mp4', 'https://reflix.app'),
+    false
+  );
+});

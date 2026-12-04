@@ -1,0 +1,174 @@
+{
+  "entities": {
+    "AllowedUser": {
+      "title": "AllowedUser",
+      "description": "Authorized Google account allowlisted by the REFLIX project owner.",
+      "type": "object",
+      "properties": {
+        "emailLower": {
+          "type": "string",
+          "format": "email",
+          "description": "Normalized lowercase Google email address.",
+          "minLength": 5,
+          "maxLength": 160,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional friendly label assigned by the owner.",
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["member", "admin"],
+          "description": "Access tier assigned exclusively by the project owner."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the user currently has access to REFLIX."
+        },
+        "addedByUid": {
+          "type": "string",
+          "description": "UID of the owner who authorized this account.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "addedByEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email of the owner who authorized this account.",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when access was granted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last access update."
+        }
+      },
+      "required": [
+        "emailLower",
+        "role",
+        "active",
+        "addedByUid",
+        "addedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Streaming viewing profile belonging to an authorized REFLIX account with avatar, PIN lock, language, playback, and data usage settings.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account that owns this profile.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name shown under the profile avatar.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "avatarId": {
+          "type": "string",
+          "description": "Identifier of the selected built-in REFLIX profile avatar.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "avatarUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional TMDB character portrait URL selected by the user.",
+          "minLength": 30,
+          "maxLength": 300,
+          "pattern": "^https://image\\.tmdb\\.org/t/p/(w185|w300|w500|original)/[a-zA-Z0-9_.\\-]+$"
+        },
+        "isKids": {
+          "type": "boolean",
+          "description": "Whether this profile is configured for family/kids browsing."
+        },
+        "isLocked": {
+          "type": "boolean",
+          "description": "Whether entering this profile requires a 4-digit PIN."
+        },
+        "pinHash": {
+          "type": "string",
+          "description": "SHA-256 hex digest of the 4-digit profile PIN when locked.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "displayLanguage": {
+          "type": "string",
+          "description": "Preferred UI display language code for this profile.",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^[a-z]{2}(-[A-Z]{2})?$"
+        },
+        "subtitleLanguage": {
+          "type": "string",
+          "description": "Preferred subtitle language code or 'off' for this profile.",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^(off|[a-z]{2}(-[A-Z]{2})?)$"
+        },
+        "autoplayNextEpisode": {
+          "type": "boolean",
+          "description": "Whether the player advances automatically to the next episode."
+        },
+        "autoplayPreviews": {
+          "type": "boolean",
+          "description": "Whether trailers autoplay while browsing."
+        },
+        "autoSkipIntro": {
+          "type": "boolean",
+          "description": "Whether detected intros are skipped automatically."
+        },
+        "dataUsage": {
+          "type": "string",
+          "enum": ["low", "medium", "high"],
+          "description": "Streaming video quality and data consumption tier."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "name",
+        "avatarId",
+        "isKids",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/allowed_users/{emailKey}": {
+      "schema": { "$ref": "#/entities/AllowedUser" },
+      "description": "Owner-managed private allowlist keyed by lowercase email address."
+    },
+    "/users/{userId}/profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Viewing profiles owned by an authorized user."
+    }
+  }
+}
