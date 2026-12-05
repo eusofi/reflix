@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Info, Play } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { MediaItem } from '../types/media';
@@ -30,6 +30,45 @@ export function SuggestionCardsRail({
   const railRef = useRef<EdgeFadeHorizontalRailHandle>(null);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [failedLogos, setFailedLogos] = useState<Record<string, boolean>>({});
+  const [resolvedLogos, setResolvedLogos] = useState<Record<string, string>>({});
+
+  // Recommendation/catalog endpoints may return lightweight items without an
+  // official logo, or stale logo URLs. Resolve the authoritative logo for
+  // every card from the full details endpoint, just like the detail modal.
+  useEffect(() => {
+    let active = true;
+    const uniqueItems = Array.from(
+      new Map(items.map((item) => [getMediaKey(item), item])).values()
+    );
+
+    Promise.all(
+      uniqueItems.map(async (item) => {
+        const key = getMediaKey(item);
+        try {
+          const response = await fetch(
+            `/api/details/${item.mediaType}/${item.id}?lang=${encodeURIComponent(language)}`
+          );
+          if (!response.ok) return null;
+          const data = (await response.json()) as { item?: MediaItem };
+          const logoUrl = data?.item?.logoUrl;
+          return logoUrl ? ([key, logoUrl] as const) : null;
+        } catch {
+          return null;
+        }
+      })
+    ).then((entries) => {
+      if (!active) return;
+      const next: Record<string, string> = {};
+      entries.forEach((entry) => {
+        if (entry) next[entry[0]] = entry[1];
+      });
+      setResolvedLogos(next);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [items, language]);
 
   if (items.length === 0) return null;
 
@@ -87,7 +126,8 @@ export function SuggestionCardsRail({
           const key = getMediaKey(item);
           const artwork = item.backdropUrl || item.posterUrl;
           const hasArtwork = Boolean(artwork) && !failedImages[key];
-          const hasLogo = Boolean(item.logoUrl) && !failedLogos[key];
+          const officialLogoUrl = resolvedLogos[key] || item.logoUrl;
+          const hasLogo = Boolean(officialLogoUrl) && !failedLogos[key];
 
           return (
             <article
@@ -140,7 +180,7 @@ export function SuggestionCardsRail({
               <div className="pointer-events-none absolute inset-x-4 bottom-4 z-20 flex flex-col items-start gap-3 sm:inset-x-5 sm:bottom-5">
                 {hasLogo ? (
                   <ProtectedTitleLogo
-                    src={item.logoUrl!}
+                    src={officialLogoUrl!}
                     alt={item.title}
                     align="left"
                     interactiveParent
