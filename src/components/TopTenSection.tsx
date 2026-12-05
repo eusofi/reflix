@@ -120,13 +120,23 @@ export function TopTenSection({ onSelect }: TopTenSectionProps) {
       </div>
 
       {loading ? (
-        <div className="flex gap-4 overflow-hidden pb-2">
+        <div
+          aria-label="Carregando Top 10"
+          data-testid="top10-loading-skeleton"
+          className="flex gap-4 overflow-hidden pb-2 sm:gap-5"
+        >
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
-              className="w-[222px] shrink-0 pl-[54px] sm:w-[260px] sm:pl-[64px]"
+              className="relative w-[222px] shrink-0 pl-[54px] sm:w-[260px] sm:pl-[64px] lg:w-[284px] lg:pl-[70px]"
             >
-              <div className="aspect-[2/3] animate-pulse rounded-[2px] bg-black/[0.07] ring-1 ring-black/[0.06] dark:bg-white/[0.07] dark:ring-white/[0.06]" />
+              <span
+                aria-hidden="true"
+                className="top10-rank-num pointer-events-none absolute bottom-0 left-0 z-10 select-none text-[92px] opacity-55 sm:text-[108px] lg:text-[116px]"
+              >
+                {idx + 1}
+              </span>
+              <div className="mirror-shimmer relative z-20 aspect-[2/3] rounded-[2px] ring-1 ring-black/[0.08] dark:ring-white/[0.12]" />
             </div>
           ))}
         </div>

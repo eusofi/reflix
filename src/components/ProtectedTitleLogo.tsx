@@ -105,7 +105,7 @@ export function ProtectedTitleLogo({
     canvas.width = Math.round(bitmap.w * dpr);
     canvas.height = Math.round(bitmap.h * dpr);
 
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, bitmap.w, bitmap.h);

@@ -5,7 +5,7 @@ import {
   analyzeTitleLogoContrast,
 } from './titleLogoContrast';
 
-test('detects monochrome dark logos without changing bright logos', () => {
+test('analyzeTitleLogoContrast identifies pure black PNG logos and preserves bright or colorful logos', () => {
   const blackInk = new Uint8ClampedArray([
     0, 0, 0, 255,
     12, 12, 14, 255,
@@ -14,30 +14,35 @@ test('detects monochrome dark logos without changing bright logos', () => {
   const blackStats = analyzeTitleLogoContrast(blackInk);
   assert.equal(blackStats.visiblePixels, 2);
   assert.equal(blackStats.isPredominantlyDark, true);
+  assert.equal(blackStats.colorfulRatio, 0);
 
   const whiteAndRed = new Uint8ClampedArray([
     255, 255, 255, 255,
     250, 250, 250, 255,
     220, 30, 30, 255,
   ]);
-  assert.equal(analyzeTitleLogoContrast(whiteAndRed).isPredominantlyDark, false);
-});
+  const lightStats = analyzeTitleLogoContrast(whiteAndRed);
+  assert.equal(lightStats.visiblePixels, 3);
+  assert.equal(lightStats.isPredominantlyDark, false);
 
-test('does not classify colorful official artwork with dark outlines as monochrome', () => {
-  const colorfulLogo = new Uint8ClampedArray([
-    220, 25, 35, 255,   // red lettering
-    12, 25, 90, 255,    // dark blue shadow
-    18, 18, 20, 255,    // dark outline
-    245, 240, 230, 255, // white lettering
-    220, 25, 35, 255,
-    12, 25, 90, 255,
+  // Simulates Spider-Man-style official logo: red fill, yellow subtitle,
+  // dark navy 3D bevels, and dark outline (low overall luminance ~66, brightRatio ~0.10, high color ratio)
+  const colorfulWithDarkBevels = new Uint8ClampedArray([
+    220, 20, 25, 255,
+    220, 20, 25, 255,
+    220, 20, 25, 255,
+    245, 200, 35, 255,
+    18, 28, 82, 255,
+    14, 18, 42, 255,
+    8, 10, 16, 255,
+    250, 245, 232, 255,
   ]);
-  const stats = analyzeTitleLogoContrast(colorfulLogo);
-  assert.ok(stats.chromaticRatio > 0.08);
-  assert.equal(stats.isPredominantlyDark, false);
+  const colorfulStats = analyzeTitleLogoContrast(colorfulWithDarkBevels);
+  assert.ok(colorfulStats.colorfulRatio > 0.5);
+  assert.equal(colorfulStats.isPredominantlyDark, false);
 });
 
-test('lifts monochrome dark pixels while preserving colored accents and transparency', () => {
+test('adaptDarkLogoPixelsForDarkSurface lifts dark pixels to light ink while keeping colored accents', () => {
   const mixed = new Uint8ClampedArray([
     0, 0, 0, 255,
     210, 30, 35, 255,

@@ -1,9 +1,10 @@
 import Hls from 'hls.js';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Bookmark, Check, Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { MediaItem } from '../types/media';
 import { getMediaKey } from '../utils/media';
+import { useResolvedTitleLogo } from '../utils/titleLogoCache';
 import {
   upgradeTmdbBackdropToOriginal,
   type DirectTrailerStream,
@@ -46,12 +47,11 @@ export function FeaturedSpotlight({
   const [isPaused, setIsPaused] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
   const [backdropErrorKey, setBackdropErrorKey] = useState<string | null>(null);
+  const [loadedBackdropKey, setLoadedBackdropKey] = useState<string | null>(null);
   const [logoErrorKey, setLogoErrorKey] = useState<string | null>(null);
-  const [resolvedLogo, setResolvedLogo] = useState<{
-    key: string;
-    url: string;
-  } | null>(null);
 
+  const clipId = useId();
+  const backdropImgRef = useRef<HTMLImageElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const pickedSeedKeyRef = useRef<string | null>(null);
@@ -120,46 +120,6 @@ export function FeaturedSpotlight({
   const currentType = current?.mediaType;
   const currentTitle = current?.title;
   const currentOriginalTitle = current?.originalTitle;
-  const currentMediaKey = current ? getMediaKey(current) : null;
-
-  // The spotlight pool may come from a lightweight catalog response without
-  // logoUrl. Resolve the full TMDB details just like the info modal does.
-  // This keeps official logos visible even when /api/top10 returns a fallback
-  // or an older backend response without logo enrichment.
-  useEffect(() => {
-    if (!currentId || !currentType || !currentMediaKey) {
-      setResolvedLogo(null);
-      return;
-    }
-
-    let active = true;
-    setResolvedLogo(null);
-
-    fetch(
-      `/api/details/${currentType}/${currentId}?lang=${encodeURIComponent(language)}`
-    )
-      .then((res) =>
-        res.ok
-          ? (res.json() as Promise<{ item?: MediaItem }>)
-          : null
-      )
-      .then((data) => {
-        const logoUrl = data?.item?.logoUrl;
-        if (active && logoUrl) {
-          // Prefer the authoritative full-details logo over any stale URL
-          // attached to the lightweight spotlight/top10 item.
-          setLogoErrorKey(null);
-          setResolvedLogo({ key: currentMediaKey, url: logoUrl });
-        }
-      })
-      .catch(() => {
-        // Keep the title text fallback if the details service is unavailable.
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [currentId, currentType, currentMediaKey, language]);
 
   const advanceToNextCandidate = useCallback(() => {
     setCandidateIndex((prev) => {
@@ -369,21 +329,32 @@ export function FeaturedSpotlight({
     [current?.backdropUrl, current?.posterUrl]
   );
 
+  const resolvedLogoUrl = useResolvedTitleLogo(current, language);
+  const logoSrc = current?.logoUrl || resolvedLogoUrl;
+
+  useEffect(() => {
+    const el = backdropImgRef.current;
+    const key = current ? getMediaKey(current) : null;
+    if (key && backdrop && backdropErrorKey !== key && el && el.complete && el.naturalWidth > 0) {
+      setLoadedBackdropKey(key);
+    }
+  }, [current, backdrop, backdropErrorKey]);
+
   if (!current) return null;
 
   const mediaKey = getMediaKey(current);
   const hasBackdrop = Boolean(backdrop) && backdropErrorKey !== mediaKey;
-  const officialLogoUrl =
-    (resolvedLogo?.key === mediaKey ? resolvedLogo.url : null) ||
-    current.logoUrl ||
-    null;
-  const hasLogo = Boolean(officialLogoUrl) && logoErrorKey !== mediaKey;
+  const isBackdropLoaded = loadedBackdropKey === mediaKey;
+  const hasLogo = Boolean(logoSrc) && logoErrorKey !== mediaKey;
   const isSaved = watchlistKeys.has(mediaKey);
   const primaryGenreId = current.genreIds[0];
   const primaryGenre =
     (primaryGenreId ? t.genres[primaryGenreId] : undefined) ||
     current.genres[0] ||
     (current.mediaType === 'tv' ? t.seriesLabel : t.movieLabel);
+
+  const clipSvgId = `spotlight-concave-clip-${clipId.replace(/:/g, '')}`;
+  const bottomBorderGradId = `spotlight-bottom-rim-${clipId.replace(/:/g, '')}`;
 
   return (
     <section
@@ -394,20 +365,19 @@ export function FeaturedSpotlight({
       {/* Hidden SVG clipPath defining the gentle concave upward bottom edge */}
       <svg className="pointer-events-none absolute h-0 w-0" aria-hidden="true">
         <defs>
-          <clipPath
-            id="spotlight-concave-clip"
-            clipPathUnits="objectBoundingBox"
-          >
+          <clipPath id={clipSvgId} clipPathUnits="objectBoundingBox">
             <path d="M 0,0 L 1,0 L 1,0.955 C 1,0.988 0.986,0.996 0.96,0.992 Q 0.5,0.905 0.04,0.992 C 0.014,0.996 0,0.988 0,0.955 Z" />
           </clipPath>
         </defs>
       </svg>
 
-      {/* Curved Top Cinema Trailer Frame (static Top 10 selection, native HD video, zero YouTube chrome) */}
-      <div className="relative overflow-hidden rounded-t-2xl sm:rounded-t-3xl">
+      {/* Outer unclipped drop-shadow wrapper tracing both rounded top corners & concave bottom */}
+      <div className="spotlight-banner-shadow relative">
+        {/* Curved Top Cinema Trailer Frame (static Top 10 selection, native HD video, zero YouTube chrome) */}
         <div
-          className="relative aspect-[16/8.6] w-full overflow-hidden bg-[#1b1d22] sm:aspect-[16/7.4] lg:aspect-[16/6.4] lg:max-h-[450px]"
-          style={{ clipPath: 'url(#spotlight-concave-clip)' }}
+          data-testid="spotlight-banner-frame"
+          className="relative aspect-[16/8.6] w-full overflow-hidden rounded-t-2xl bg-[#161820] sm:aspect-[16/7.4] sm:rounded-t-3xl lg:aspect-[16/6.4] lg:max-h-[450px]"
+          style={{ clipPath: `url(#${clipSvgId})` }}
         >
           {/* Native HTML5 HD Video Layer (overscan-cropped so 2.39:1 baked-in black letterbox bars never show) */}
           <video
@@ -444,7 +414,7 @@ export function FeaturedSpotlight({
             }`}
           />
 
-          {/* High-Resolution Cinema Backdrop Layer (visible immediately while buffering or if offline) */}
+          {/* High-Resolution Cinema Backdrop Layer (mirror shimmer while loading, then cross-fade in) */}
           <div
             className={`absolute inset-0 transition-opacity duration-500 ${
               trailerStream && hasConfirmedPlayback
@@ -452,13 +422,24 @@ export function FeaturedSpotlight({
                 : 'z-[2] opacity-100'
             }`}
           >
+            {hasBackdrop && !isBackdropLoaded && (
+              <div
+                aria-hidden="true"
+                data-testid="spotlight-mirror-shimmer"
+                className="mirror-shimmer pointer-events-none absolute inset-0 z-[1]"
+              />
+            )}
             {hasBackdrop ? (
               <img
+                ref={backdropImgRef}
                 src={backdrop!}
                 alt={`Cena de ${current.title}`}
                 referrerPolicy="no-referrer"
+                onLoad={() => setLoadedBackdropKey(mediaKey)}
                 onError={() => setBackdropErrorKey(mediaKey)}
-                className="h-full w-full object-cover object-center"
+                className={`relative z-[2] h-full w-full object-cover object-center transition-opacity duration-500 ${
+                  isBackdropLoaded ? 'opacity-100' : 'opacity-0'
+                }`}
               />
             ) : (
               <div
@@ -472,11 +453,57 @@ export function FeaturedSpotlight({
             )}
           </div>
 
-          {/* Subtle cinema edge vignette */}
+          {/* Moody cinema edge vignette matching atmospheric bottom shadow */}
           <div
-            className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-b from-black/25 via-transparent to-black/50"
+            className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-b from-black/20 via-black/[0.08] to-black/75"
             aria-hidden="true"
           />
+          <div
+            className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-r from-black/28 via-transparent to-black/28"
+            aria-hidden="true"
+          />
+
+          {/* Translucent glass hairline border around rounded top corners, sides & concave bottom curve */}
+          <div
+            aria-hidden="true"
+            data-testid="spotlight-glass-border"
+            className="pointer-events-none absolute inset-0 z-30 rounded-t-2xl border-x border-t border-black/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:border-white/[0.22] dark:shadow-none sm:rounded-t-3xl"
+            style={{
+              maskImage:
+                'linear-gradient(to bottom, #000 0%, #000 58%, rgba(0,0,0,0.42) 100%)',
+              WebkitMaskImage:
+                'linear-gradient(to bottom, #000 0%, #000 58%, rgba(0,0,0,0.42) 100%)',
+            }}
+          />
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 1000 1000"
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-0 z-30 h-full w-full"
+          >
+            <defs>
+              <linearGradient
+                id={bottomBorderGradId}
+                x1="0%"
+                y1="0%"
+                x2="100%"
+                y2="0%"
+              >
+                <stop offset="0%" stopColor="rgba(255,255,255,0.16)" />
+                <stop offset="15%" stopColor="rgba(255,255,255,0.10)" />
+                <stop offset="50%" stopColor="rgba(255,255,255,0.08)" />
+                <stop offset="85%" stopColor="rgba(255,255,255,0.10)" />
+                <stop offset="100%" stopColor="rgba(255,255,255,0.16)" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M 0,955 C 0,988 14,996 40,992 Q 500,905 960,992 C 986,996 1000,988 1000,955"
+              fill="none"
+              stroke={`url(#${bottomBorderGradId})`}
+              strokeWidth="2"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
 
           {/* Top-right circular glass controls: Pause/Play + Mute/Unmute */}
           <div className="absolute right-4 top-4 z-20 flex items-center gap-2.5 sm:right-6 sm:top-6">
@@ -514,6 +541,7 @@ export function FeaturedSpotlight({
                 <Volume2 className="h-4 w-4" aria-hidden="true" />
               )}
             </button>
+          {/* Top-right circular glass controls closure + frame & shadow closure */}
           </div>
         </div>
       </div>
@@ -525,7 +553,7 @@ export function FeaturedSpotlight({
             <>
               <h1 className="sr-only">{current.title}</h1>
               <ProtectedTitleLogo
-                src={officialLogoUrl!}
+                src={logoSrc!}
                 alt={current.title}
                 onError={() => setLogoErrorKey(mediaKey)}
                 className="spotlight-title-logo mx-auto max-h-14 w-auto max-w-[215px] sm:max-h-20 sm:max-w-[300px]"
@@ -580,6 +608,48 @@ export function FeaturedSpotlight({
               </>
             )}
           </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function FeaturedSpotlightSkeleton() {
+  const clipId = useId();
+  const clipSvgId = `spotlight-skeleton-clip-${clipId.replace(/:/g, '')}`;
+
+  return (
+    <section
+      aria-label="Carregando destaque"
+      data-testid="hero-spotlight-skeleton"
+      className="relative mx-auto w-full"
+    >
+      <svg className="pointer-events-none absolute h-0 w-0" aria-hidden="true">
+        <defs>
+          <clipPath id={clipSvgId} clipPathUnits="objectBoundingBox">
+            <path d="M 0,0 L 1,0 L 1,0.955 C 1,0.988 0.986,0.996 0.96,0.992 Q 0.5,0.905 0.04,0.992 C 0.014,0.996 0,0.988 0,0.955 Z" />
+          </clipPath>
+        </defs>
+      </svg>
+
+      <div className="spotlight-banner-shadow relative">
+        <div
+          className="mirror-shimmer relative aspect-[16/8.6] w-full overflow-hidden rounded-t-2xl sm:aspect-[16/7.4] sm:rounded-t-3xl lg:aspect-[16/6.4] lg:max-h-[450px]"
+          style={{ clipPath: `url(#${clipSvgId})` }}
+        >
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 rounded-t-2xl border-x border-t border-black/15 dark:border-white/[0.22] sm:rounded-t-3xl"
+          />
+        </div>
+      </div>
+
+      <div className="relative z-10 mt-1 flex flex-col items-center px-1 pt-2 pb-1 sm:mt-0 sm:px-4">
+        <div className="mirror-shimmer h-10 w-52 rounded-xl sm:h-12 sm:w-72" />
+        <div className="mirror-shimmer mt-3 h-4 w-32 rounded-full" />
+        <div className="mt-4 flex w-full max-w-md items-center justify-center gap-2.5 sm:mt-5 sm:gap-3">
+          <div className="mirror-shimmer h-10.5 flex-1 rounded-full sm:h-11 sm:w-36 sm:flex-initial" />
+          <div className="mirror-shimmer h-10.5 flex-1 rounded-full sm:h-11 sm:w-40 sm:flex-initial" />
         </div>
       </div>
     </section>

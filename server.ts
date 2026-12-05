@@ -724,7 +724,7 @@ async function startServer() {
         }
 
         if (candidates.length > 0) {
-          const enriched = await enrichLogos(candidates, 10, lang);
+          const enriched = await enrichLogos(candidates, candidates.length, lang);
           recommendationsCache.set(cacheKey, {
             expiresAt: Date.now() + 10 * 60 * 1000,
             items: enriched,
@@ -905,7 +905,7 @@ async function startServer() {
           .map((r) => mapTmdbItem(r));
 
         if (category === 'home' && page === 1 && items.length > 0) {
-          items = await enrichLogos(items, 5, lang);
+          items = await enrichLogos(items, 12, lang);
         }
 
         return res.json({
@@ -1348,6 +1348,32 @@ async function startServer() {
     } catch {
       return res.json({ groups: [], source: 'curated' });
     }
+  });
+
+  app.get('/api/logo/:type/:id', async (req, res) => {
+    const type: MediaType = req.params.type === 'tv' ? 'tv' : 'movie';
+    const id = Number(req.params.id);
+    const lang = normalizeLanguageCode(
+      typeof req.query.lang === 'string' ? req.query.lang : undefined
+    );
+
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID inválido' });
+    }
+
+    let logoUrl: string | null = null;
+    if (hasTmdbConfig()) {
+      logoUrl = await fetchTmdbLogo(type, id, lang);
+    }
+    if (!logoUrl) {
+      const curated = CURATED_CATALOG.find(
+        (entry) => entry.mediaType === type && entry.id === id
+      );
+      logoUrl = curated?.logoUrl ?? null;
+    }
+
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    return res.json({ logoUrl });
   });
 
   app.get('/api/title-logo', async (req, res) => {

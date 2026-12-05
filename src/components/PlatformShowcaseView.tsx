@@ -238,7 +238,7 @@ export function PlatformShowcaseView({
               {Array.from({ length: 6 }).map((_, i) => (
                 <div
                   key={i}
-                  className="aspect-[2/3] w-[170px] shrink-0 animate-pulse rounded-[2px] bg-white/[0.07] sm:w-[208px] md:w-[226px] lg:w-[248px]"
+                  className="mirror-shimmer aspect-[2/3] w-[170px] shrink-0 rounded-[2px] ring-1 ring-white/[0.08] sm:w-[208px] md:w-[226px] lg:w-[248px]"
                 />
               ))}
             </div>

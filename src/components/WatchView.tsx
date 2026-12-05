@@ -28,6 +28,7 @@ import type {
 import { AwardLaurelBadge } from './AwardLaurelBadge';
 import { StremioStreamPlayer } from './StremioStreamPlayer';
 import { ProtectedTitleLogo } from './ProtectedTitleLogo';
+import { useResolvedTitleLogo } from '../utils/titleLogoCache';
 import {
   formatPlaybackTimestamp,
   parseVidriftMessage,
@@ -124,6 +125,8 @@ export function WatchView({
   const [episodes, setEpisodes] = useState<EpisodeInfo[]>([]);
   const [loadingEpisodes, setLoadingEpisodes] = useState<boolean>(false);
   const [logoFailed, setLogoFailed] = useState<boolean>(false);
+  const resolvedTitleLogo = useResolvedTitleLogo(details, language);
+  const effectiveLogoUrl = details.logoUrl || resolvedTitleLogo;
   const [activeSource, setActiveSource] = useState<PreferredPlayerSource>(() =>
     preferredSource === 'stremio' && enabledStreamAddons.length > 0
       ? 'stremio'
@@ -272,8 +275,12 @@ export function WatchView({
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { item?: MediaItem } | null) => {
         if (!active || !data?.item) return;
-        setDetails(data.item);
-        latestDetailsRef.current = data.item;
+        const merged = {
+          ...data.item,
+          logoUrl: data.item.logoUrl ?? initialItem.logoUrl,
+        };
+        setDetails(merged);
+        latestDetailsRef.current = merged;
         if (data.item.runtime && latestDurationRef.current <= 0) {
           latestDurationRef.current = data.item.runtime * 60;
         }
@@ -1577,11 +1584,11 @@ export function WatchView({
       >
         <div className="flex flex-col gap-6 lg:flex-row lg:justify-between">
           <div className="max-w-3xl space-y-3">
-            {details.logoUrl && !logoFailed ? (
+            {effectiveLogoUrl && !logoFailed ? (
               <div className="py-1">
                 <h1 className="sr-only">{details.title}</h1>
                 <ProtectedTitleLogo
-                  src={details.logoUrl}
+                  src={effectiveLogoUrl}
                   alt={details.title}
                   align="left"
                   onError={() => setLogoFailed(true)}

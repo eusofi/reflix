@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Info, Play } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { MediaItem } from '../types/media';
 import { getMediaKey } from '../utils/media';
+import {
+  buildTitleLogoCacheKey,
+  useResolvedTitleLogos,
+} from '../utils/titleLogoCache';
 import {
   EdgeFadeHorizontalRail,
   type EdgeFadeHorizontalRailHandle,
@@ -29,46 +33,9 @@ export function SuggestionCardsRail({
   const { language, t } = useLanguage();
   const railRef = useRef<EdgeFadeHorizontalRailHandle>(null);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [loadedImages, setLoadedImages] = useState<Record<string, boolean>>({});
   const [failedLogos, setFailedLogos] = useState<Record<string, boolean>>({});
-  const [resolvedLogos, setResolvedLogos] = useState<Record<string, string>>({});
-
-  // Recommendation/catalog endpoints may return lightweight items without an
-  // official logo, or stale logo URLs. Resolve the authoritative logo for
-  // every card from the full details endpoint, just like the detail modal.
-  useEffect(() => {
-    let active = true;
-    const uniqueItems = Array.from(
-      new Map(items.map((item) => [getMediaKey(item), item])).values()
-    );
-
-    Promise.all(
-      uniqueItems.map(async (item) => {
-        const key = getMediaKey(item);
-        try {
-          const response = await fetch(
-            `/api/details/${item.mediaType}/${item.id}?lang=${encodeURIComponent(language)}`
-          );
-          if (!response.ok) return null;
-          const data = (await response.json()) as { item?: MediaItem };
-          const logoUrl = data?.item?.logoUrl;
-          return logoUrl ? ([key, logoUrl] as const) : null;
-        } catch {
-          return null;
-        }
-      })
-    ).then((entries) => {
-      if (!active) return;
-      const next: Record<string, string> = {};
-      entries.forEach((entry) => {
-        if (entry) next[entry[0]] = entry[1];
-      });
-      setResolvedLogos(next);
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [items, language]);
+  const resolvedLogos = useResolvedTitleLogos(items, language);
 
   if (items.length === 0) return null;
 
@@ -126,8 +93,12 @@ export function SuggestionCardsRail({
           const key = getMediaKey(item);
           const artwork = item.backdropUrl || item.posterUrl;
           const hasArtwork = Boolean(artwork) && !failedImages[key];
-          const officialLogoUrl = resolvedLogos[key] || item.logoUrl;
-          const hasLogo = Boolean(officialLogoUrl) && !failedLogos[key];
+          const isArtworkLoaded = Boolean(loadedImages[key]);
+          const logoUrl =
+            item.logoUrl ||
+            resolvedLogos[buildTitleLogoCacheKey(item.mediaType, item.id, language)] ||
+            null;
+          const hasLogo = Boolean(logoUrl) && !failedLogos[key];
 
           return (
             <article
@@ -135,17 +106,37 @@ export function SuggestionCardsRail({
               data-testid={`suggestion-card-${key}`}
               className="group relative aspect-[16/10.6] w-[344px] shrink-0 snap-start overflow-hidden rounded-[3px] bg-[#1a1b20] ring-1 ring-black/[0.08] transition-all duration-200 hover:-translate-y-0.5 hover:ring-black/25 dark:ring-white/[0.12] dark:hover:ring-white/30 sm:aspect-[16/10] sm:w-[496px] lg:w-[548px]"
             >
+              {hasArtwork && !isArtworkLoaded && (
+                <div
+                  aria-hidden="true"
+                  className="mirror-shimmer pointer-events-none absolute inset-0"
+                />
+              )}
               {hasArtwork ? (
                 <img
+                  ref={(el) => {
+                    if (el?.complete && el.naturalWidth > 0 && !loadedImages[key]) {
+                      setLoadedImages((prev) =>
+                        prev[key] ? prev : { ...prev, [key]: true }
+                      );
+                    }
+                  }}
                   src={artwork!}
                   alt={item.title}
                   loading="lazy"
                   draggable={false}
                   referrerPolicy="no-referrer"
+                  onLoad={() =>
+                    setLoadedImages((prev) =>
+                      prev[key] ? prev : { ...prev, [key]: true }
+                    )
+                  }
                   onError={() =>
                     setFailedImages((prev) => ({ ...prev, [key]: true }))
                   }
-                  className="pointer-events-none h-full w-full select-none object-cover object-center transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+                  className={`pointer-events-none h-full w-full select-none object-cover object-center transition-all duration-300 ease-out group-hover:scale-[1.03] ${
+                    isArtworkLoaded ? 'opacity-100' : 'opacity-0'
+                  }`}
                 />
               ) : (
                 <div
@@ -180,9 +171,10 @@ export function SuggestionCardsRail({
               <div className="pointer-events-none absolute inset-x-4 bottom-4 z-20 flex flex-col items-start gap-3 sm:inset-x-5 sm:bottom-5">
                 {hasLogo ? (
                   <ProtectedTitleLogo
-                    src={officialLogoUrl!}
+                    src={logoUrl!}
                     alt={item.title}
                     align="left"
+                    surface="dark"
                     interactiveParent
                     onError={() =>
                       setFailedLogos((prev) => ({ ...prev, [key]: true }))

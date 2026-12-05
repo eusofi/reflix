@@ -208,6 +208,85 @@ html.dark .spotlight-title-logo,
   filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.65));
 }
 
+/* Outer ambient shadow following the concave hero banner silhouette */
+.spotlight-banner-shadow {
+  filter:
+    drop-shadow(0 20px 36px rgba(15, 23, 42, 0.24))
+    drop-shadow(0 6px 14px rgba(15, 23, 42, 0.14));
+}
+
+html.dark .spotlight-banner-shadow,
+.platform-theme-dark .spotlight-banner-shadow {
+  filter:
+    drop-shadow(0 22px 42px rgba(0, 0, 0, 0.84))
+    drop-shadow(0 8px 18px rgba(0, 0, 0, 0.62));
+}
+
+/* Diagonal glossy mirror shimmer animation for loading banners, covers, and cards */
+@keyframes mirror-sweep {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.mirror-shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: #dce2ee;
+}
+
+html.dark .mirror-shimmer,
+.platform-theme-dark .mirror-shimmer {
+  background-color: #161820;
+}
+
+.mirror-shimmer::after,
+.mirror-shimmer-overlay::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    112deg,
+    rgba(255, 255, 255, 0) 18%,
+    rgba(255, 255, 255, 0.34) 40%,
+    rgba(255, 255, 255, 0.82) 50%,
+    rgba(255, 255, 255, 0.30) 60%,
+    rgba(255, 255, 255, 0) 82%
+  );
+  transform: translate3d(-100%, 0, 0);
+  animation: mirror-sweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+html.dark .mirror-shimmer::after,
+html.dark .mirror-shimmer-overlay::after,
+.platform-theme-dark .mirror-shimmer::after,
+.platform-theme-dark .mirror-shimmer-overlay::after {
+  background: linear-gradient(
+    112deg,
+    rgba(255, 255, 255, 0) 18%,
+    rgba(255, 255, 255, 0.06) 36%,
+    rgba(255, 255, 255, 0.22) 48%,
+    rgba(255, 255, 255, 0.30) 50%,
+    rgba(255, 255, 255, 0.18) 53%,
+    rgba(255, 255, 255, 0.05) 64%,
+    rgba(255, 255, 255, 0) 82%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mirror-shimmer::after,
+  .mirror-shimmer-overlay::after {
+    animation: none;
+    transform: none;
+    opacity: 0.35;
+  }
+}
+
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;

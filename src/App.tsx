@@ -24,7 +24,10 @@ import { ContinueWatchingSection } from './components/ContinueWatchingSection';
 import { CuratedBrowseSections } from './components/CuratedBrowseSections';
 import { DevCatalogPreview } from './components/DevCatalogPreview';
 import { DevPlayerPreview } from './components/DevPlayerPreview';
-import { FeaturedSpotlight } from './components/FeaturedSpotlight';
+import {
+  FeaturedSpotlight,
+  FeaturedSpotlightSkeleton,
+} from './components/FeaturedSpotlight';
 import { FloatingHeader } from './components/FloatingHeader';
 import { MediaCard } from './components/MediaCard';
 import { MediaInfoModal } from './components/MediaInfoModal';
@@ -1375,14 +1378,18 @@ export default function App() {
                 transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
                 className="space-y-10"
               >
-                {spotlightItems.length > 0 && (
-                  <FeaturedSpotlight
-                    items={spotlightItems}
-                    watchlistKeys={watchlistKeys}
-                    autoplayPreviews={activeProfileSettings.autoplayPreviews}
-                    onWatch={handleOpenMedia}
-                    onToggleWatchlist={toggleWatchlist}
-                  />
+                {showHomeSections && loading && displayedItems.length === 0 ? (
+                  <FeaturedSpotlightSkeleton />
+                ) : (
+                  spotlightItems.length > 0 && (
+                    <FeaturedSpotlight
+                      items={spotlightItems}
+                      watchlistKeys={watchlistKeys}
+                      autoplayPreviews={activeProfileSettings.autoplayPreviews}
+                      onWatch={handleOpenMedia}
+                      onToggleWatchlist={toggleWatchlist}
+                    />
+                  )
                 )}
 
                 {showHomeSections && continueWatching.length > 0 && (
@@ -1447,7 +1454,7 @@ export default function App() {
                         {Array.from({ length: 10 }).map((_, idx) => (
                           <div
                             key={idx}
-                            className="aspect-[2/3] animate-pulse rounded-[2px] bg-black/[0.06] ring-1 ring-black/[0.06] dark:bg-white/[0.06] dark:ring-white/[0.06]"
+                            className="mirror-shimmer aspect-[2/3] rounded-[2px] ring-1 ring-black/[0.08] dark:ring-white/[0.12]"
                           />
                         ))}
                       </div>

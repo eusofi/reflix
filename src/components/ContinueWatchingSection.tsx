@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { ContinueWatchingItem } from '../types/media';
@@ -7,6 +7,10 @@ import {
   formatRemainingTime,
 } from '../utils/continueWatching';
 import { getMediaKey } from '../utils/media';
+import {
+  buildTitleLogoCacheKey,
+  useResolvedTitleLogos,
+} from '../utils/titleLogoCache';
 import { ProtectedTitleLogo } from './ProtectedTitleLogo';
 
 interface ContinueWatchingSectionProps {
@@ -22,10 +26,13 @@ export function ContinueWatchingSection({
   onMarkCompleted,
   onDismiss,
 }: ContinueWatchingSectionProps) {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [loadedImages, setLoadedImages] = useState<Record<string, boolean>>({});
   const [failedLogos, setFailedLogos] = useState<Record<string, boolean>>({});
+  const mediaList = useMemo(() => items.map((entry) => entry.media), [items]);
+  const resolvedLogos = useResolvedTitleLogos(mediaList, language);
 
   if (items.length === 0) return null;
 
@@ -78,7 +85,12 @@ export function ContinueWatchingSection({
           const progressPct = computeProgressPercent(currentTime, duration);
           const artwork = media.backdropUrl || media.posterUrl;
           const hasArtwork = Boolean(artwork) && !failedImages[key];
-          const hasLogo = Boolean(media.logoUrl) && !failedLogos[key];
+          const isArtworkLoaded = Boolean(loadedImages[key]);
+          const logoUrl =
+            media.logoUrl ||
+            resolvedLogos[buildTitleLogoCacheKey(media.mediaType, media.id, language)] ||
+            null;
+          const hasLogo = Boolean(logoUrl) && !failedLogos[key];
 
           return (
             <article
@@ -122,16 +134,36 @@ export function ContinueWatchingSection({
                   aria-label={`Continuar assistindo ${media.title}, ${remainingLabel}`}
                   className="relative block h-full w-full select-none text-left focus-visible:outline-2 focus-visible:outline-[#007aff]"
                 >
+                  {hasArtwork && !isArtworkLoaded && (
+                    <div
+                      aria-hidden="true"
+                      className="mirror-shimmer pointer-events-none absolute inset-0"
+                    />
+                  )}
                   {hasArtwork ? (
                     <img
+                      ref={(el) => {
+                        if (el?.complete && el.naturalWidth > 0 && !loadedImages[key]) {
+                          setLoadedImages((prev) =>
+                            prev[key] ? prev : { ...prev, [key]: true }
+                          );
+                        }
+                      }}
                       src={artwork!}
                       alt={`Cena de ${media.title}`}
                       draggable={false}
                       referrerPolicy="no-referrer"
+                      onLoad={() =>
+                        setLoadedImages((prev) =>
+                          prev[key] ? prev : { ...prev, [key]: true }
+                        )
+                      }
                       onError={() =>
                         setFailedImages((prev) => ({ ...prev, [key]: true }))
                       }
-                      className="pointer-events-none h-full w-full select-none object-cover object-center transition-transform duration-200 ease-out group-hover:scale-[1.02]"
+                      className={`pointer-events-none h-full w-full select-none object-cover object-center transition-all duration-300 ease-out group-hover:scale-[1.02] ${
+                        isArtworkLoaded ? 'opacity-100' : 'opacity-0'
+                      }`}
                     />
                   ) : (
                     <div
@@ -154,9 +186,10 @@ export function ContinueWatchingSection({
                   <div className="pointer-events-none absolute inset-x-3.5 bottom-7 z-10 flex items-end">
                     {hasLogo ? (
                       <ProtectedTitleLogo
-                        src={media.logoUrl!}
+                        src={logoUrl!}
                         alt={media.title}
                         align="left"
+                        surface="dark"
                         interactiveParent
                         onError={() =>
                           setFailedLogos((prev) => ({ ...prev, [key]: true }))

@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { MediaItem } from '../types/media';
 import { formatRuntime, formatVoteAverage } from '../utils/media';
+import { useResolvedTitleLogo } from '../utils/titleLogoCache';
 import { AwardLaurelBadge } from './AwardLaurelBadge';
 import { ProtectedTitleLogo } from './ProtectedTitleLogo';
 
@@ -60,6 +61,8 @@ export function MediaInfoModal({
   }, [item, onClose]);
 
   const current = details ?? item;
+  const resolvedLogoUrl = useResolvedTitleLogo(current, language);
+  const logoSrc = current?.logoUrl || resolvedLogoUrl;
   const backdrop = current?.backdropUrl || current?.posterUrl;
   const runtimeText = current ? formatRuntime(current.runtime) : null;
 
@@ -127,13 +130,13 @@ export function MediaInfoModal({
               </button>
 
               <div className="absolute inset-x-6 bottom-5 z-10 flex flex-col items-start gap-3">
-                {current.logoUrl && !logoFailed ? (
+                {logoSrc && !logoFailed ? (
                   <>
                     <h2 id="media-info-modal-title" className="sr-only">
                       {current.title}
                     </h2>
                     <ProtectedTitleLogo
-                      src={current.logoUrl}
+                      src={logoSrc}
                       alt={current.title}
                       align="left"
                       surface="dark"

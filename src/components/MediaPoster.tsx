@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MediaItem } from '../types/media';
 
 interface MediaPosterProps {
@@ -8,17 +8,43 @@ interface MediaPosterProps {
 
 export function MediaPoster({ item, className = '' }: MediaPosterProps) {
   const [imgError, setImgError] = useState(false);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
-  if (item.posterUrl && !imgError) {
+  const posterUrl = item.posterUrl;
+
+  useEffect(() => {
+    setImgError(false);
+    const el = imgRef.current;
+    if (posterUrl && el && el.complete && el.naturalWidth > 0) {
+      setLoadedUrl(posterUrl);
+    }
+  }, [posterUrl]);
+
+  if (posterUrl && !imgError) {
+    const isLoaded = loadedUrl === posterUrl;
     return (
-      <img
-        src={item.posterUrl}
-        alt={`Pôster de ${item.title}`}
-        referrerPolicy="no-referrer"
-        loading="lazy"
-        onError={() => setImgError(true)}
-        className={`h-full w-full object-cover ${className}`}
-      />
+      <div className="relative h-full w-full overflow-hidden bg-[#dce2ee] dark:bg-[#161820]">
+        {!isLoaded && (
+          <div
+            aria-hidden="true"
+            data-testid="poster-mirror-shimmer"
+            className="mirror-shimmer pointer-events-none absolute inset-0"
+          />
+        )}
+        <img
+          ref={imgRef}
+          src={posterUrl}
+          alt={`Pôster de ${item.title}`}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          onLoad={() => setLoadedUrl(posterUrl)}
+          onError={() => setImgError(true)}
+          className={`h-full w-full object-cover transition-opacity duration-300 ${
+            isLoaded ? 'opacity-100' : 'opacity-0'
+          } ${className}`}
+        />
+      </div>
     );
   }
 
