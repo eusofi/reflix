@@ -26,7 +26,7 @@ export function SuggestionCardsRail({
   onPlay,
   onMoreInfo,
 }: SuggestionCardsRailProps) {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const railRef = useRef<EdgeFadeHorizontalRailHandle>(null);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [failedLogos, setFailedLogos] = useState<Record<string, boolean>>({});
