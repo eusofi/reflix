@@ -127,7 +127,7 @@ export function FeaturedSpotlight({
   // This keeps official logos visible even when /api/top10 returns a fallback
   // or an older backend response without logo enrichment.
   useEffect(() => {
-    if (!currentId || !currentType || !currentMediaKey || current?.logoUrl) {
+    if (!currentId || !currentType || !currentMediaKey) {
       setResolvedLogo(null);
       return;
     }
@@ -146,6 +146,9 @@ export function FeaturedSpotlight({
       .then((data) => {
         const logoUrl = data?.item?.logoUrl;
         if (active && logoUrl) {
+          // Prefer the authoritative full-details logo over any stale URL
+          // attached to the lightweight spotlight/top10 item.
+          setLogoErrorKey(null);
           setResolvedLogo({ key: currentMediaKey, url: logoUrl });
         }
       })
@@ -156,7 +159,7 @@ export function FeaturedSpotlight({
     return () => {
       active = false;
     };
-  }, [currentId, currentType, currentMediaKey, current?.logoUrl, language]);
+  }, [currentId, currentType, currentMediaKey, language]);
 
   const advanceToNextCandidate = useCallback(() => {
     setCandidateIndex((prev) => {
@@ -371,8 +374,9 @@ export function FeaturedSpotlight({
   const mediaKey = getMediaKey(current);
   const hasBackdrop = Boolean(backdrop) && backdropErrorKey !== mediaKey;
   const officialLogoUrl =
+    (resolvedLogo?.key === mediaKey ? resolvedLogo.url : null) ||
     current.logoUrl ||
-    (resolvedLogo?.key === mediaKey ? resolvedLogo.url : null);
+    null;
   const hasLogo = Boolean(officialLogoUrl) && logoErrorKey !== mediaKey;
   const isSaved = watchlistKeys.has(mediaKey);
   const primaryGenreId = current.genreIds[0];
