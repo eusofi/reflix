@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://reflix-94y4.onrender.com/api/:path*"
+    },
+    {
+      "source": "/__/auth/:path*",
+      "destination": "https://reflix-94y4.onrender.com/__/auth/:path*"
+    }
+  ]
+}
