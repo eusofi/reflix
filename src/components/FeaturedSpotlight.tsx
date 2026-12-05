@@ -47,6 +47,10 @@ export function FeaturedSpotlight({
   const [isMuted, setIsMuted] = useState(true);
   const [backdropErrorKey, setBackdropErrorKey] = useState<string | null>(null);
   const [logoErrorKey, setLogoErrorKey] = useState<string | null>(null);
+  const [resolvedLogo, setResolvedLogo] = useState<{
+    key: string;
+    url: string;
+  } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
@@ -116,6 +120,43 @@ export function FeaturedSpotlight({
   const currentType = current?.mediaType;
   const currentTitle = current?.title;
   const currentOriginalTitle = current?.originalTitle;
+  const currentMediaKey = current ? getMediaKey(current) : null;
+
+  // The spotlight pool may come from a lightweight catalog response without
+  // logoUrl. Resolve the full TMDB details just like the info modal does.
+  // This keeps official logos visible even when /api/top10 returns a fallback
+  // or an older backend response without logo enrichment.
+  useEffect(() => {
+    if (!currentId || !currentType || !currentMediaKey || current?.logoUrl) {
+      setResolvedLogo(null);
+      return;
+    }
+
+    let active = true;
+    setResolvedLogo(null);
+
+    fetch(
+      `/api/details/${currentType}/${currentId}?lang=${encodeURIComponent(language)}`
+    )
+      .then((res) =>
+        res.ok
+          ? (res.json() as Promise<{ item?: MediaItem }>)
+          : null
+      )
+      .then((data) => {
+        const logoUrl = data?.item?.logoUrl;
+        if (active && logoUrl) {
+          setResolvedLogo({ key: currentMediaKey, url: logoUrl });
+        }
+      })
+      .catch(() => {
+        // Keep the title text fallback if the details service is unavailable.
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [currentId, currentType, currentMediaKey, current?.logoUrl, language]);
 
   const advanceToNextCandidate = useCallback(() => {
     setCandidateIndex((prev) => {
@@ -329,7 +370,10 @@ export function FeaturedSpotlight({
 
   const mediaKey = getMediaKey(current);
   const hasBackdrop = Boolean(backdrop) && backdropErrorKey !== mediaKey;
-  const hasLogo = Boolean(current.logoUrl) && logoErrorKey !== mediaKey;
+  const officialLogoUrl =
+    current.logoUrl ||
+    (resolvedLogo?.key === mediaKey ? resolvedLogo.url : null);
+  const hasLogo = Boolean(officialLogoUrl) && logoErrorKey !== mediaKey;
   const isSaved = watchlistKeys.has(mediaKey);
   const primaryGenreId = current.genreIds[0];
   const primaryGenre =
@@ -477,7 +521,7 @@ export function FeaturedSpotlight({
             <>
               <h1 className="sr-only">{current.title}</h1>
               <ProtectedTitleLogo
-                src={current.logoUrl!}
+                src={officialLogoUrl!}
                 alt={current.title}
                 onError={() => setLogoErrorKey(mediaKey)}
                 className="spotlight-title-logo mx-auto max-h-14 w-auto max-w-[215px] sm:max-h-20 sm:max-w-[300px]"
