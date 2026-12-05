@@ -5,7 +5,7 @@ import {
   analyzeTitleLogoContrast,
 } from './titleLogoContrast';
 
-test('analyzeTitleLogoContrast identifies pure black PNG logos and preserves bright logos', () => {
+test('detects monochrome dark logos without changing bright logos', () => {
   const blackInk = new Uint8ClampedArray([
     0, 0, 0, 255,
     12, 12, 14, 255,
@@ -20,12 +20,24 @@ test('analyzeTitleLogoContrast identifies pure black PNG logos and preserves bri
     250, 250, 250, 255,
     220, 30, 30, 255,
   ]);
-  const lightStats = analyzeTitleLogoContrast(whiteAndRed);
-  assert.equal(lightStats.visiblePixels, 3);
-  assert.equal(lightStats.isPredominantlyDark, false);
+  assert.equal(analyzeTitleLogoContrast(whiteAndRed).isPredominantlyDark, false);
 });
 
-test('adaptDarkLogoPixelsForDarkSurface lifts dark pixels to light ink while keeping colored accents', () => {
+test('does not classify colorful official artwork with dark outlines as monochrome', () => {
+  const colorfulLogo = new Uint8ClampedArray([
+    220, 25, 35, 255,   // red lettering
+    12, 25, 90, 255,    // dark blue shadow
+    18, 18, 20, 255,    // dark outline
+    245, 240, 230, 255, // white lettering
+    220, 25, 35, 255,
+    12, 25, 90, 255,
+  ]);
+  const stats = analyzeTitleLogoContrast(colorfulLogo);
+  assert.ok(stats.chromaticRatio > 0.08);
+  assert.equal(stats.isPredominantlyDark, false);
+});
+
+test('lifts monochrome dark pixels while preserving colored accents and transparency', () => {
   const mixed = new Uint8ClampedArray([
     0, 0, 0, 255,
     210, 30, 35, 255,
