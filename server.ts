@@ -17,6 +17,11 @@ import {
 import { TorrentStreamManager } from './server/torrentStreamer';
 import { CompatHlsManager } from './server/compatHlsTranscoder';
 import { resolveDirectHdTrailer } from './server/trailerResolver';
+import {
+  getPresetCharacterAvatarGroups,
+  searchOfficialCharacterAvatars,
+  type CharacterAvatarGroup,
+} from './server/characterAvatars';
 import { CURATED_CATALOG, PORTUGUESE_GENRES } from './src/data/catalogSeed';
 import {
   buildFallbackEpisodes,
@@ -1294,16 +1299,7 @@ async function startServer() {
     string,
     {
       expiresAt: number;
-      groups: {
-        id: string;
-        title: string;
-        avatars: {
-          id: string;
-          label: string;
-          character: string;
-          imageUrl: string;
-        }[];
-      }[];
+      groups: CharacterAvatarGroup[];
     }
   >();
 
@@ -1315,156 +1311,31 @@ async function startServer() {
     const cacheKey = `${lang}:${query.toLowerCase()}`;
     const cached = avatarPacksCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
-      return res.json({ groups: cached.groups, source: 'tmdb' });
+      return res.json({ groups: cached.groups, source: 'official' });
     }
-
-    if (!hasTmdbConfig()) {
-      return res.json({ groups: [], source: 'curated' });
-    }
-
-    interface TmdbCastRow {
-      id: number;
-      name?: string;
-      character?: string;
-      roles?: { character?: string }[];
-      profile_path?: string | null;
-      popularity?: number;
-    }
-
-    const fetchCreditsForTitle = async (
-      mediaType: MediaType,
-      tmdbId: number,
-      title: string,
-      limit: number
-    ) => {
-      try {
-        const endpoint =
-          mediaType === 'tv'
-            ? `/${mediaType}/${tmdbId}/aggregate_credits`
-            : `/${mediaType}/${tmdbId}/credits`;
-        const data = await fetchTmdb<{ cast?: TmdbCastRow[] }>(
-          endpoint,
-          {},
-          lang
-        ).catch(() =>
-          fetchTmdb<{ cast?: TmdbCastRow[] }>(
-            `/${mediaType}/${tmdbId}/credits`,
-            {},
-            lang
-          )
-        );
-        const seenProfiles = new Set<string>();
-        const avatars: {
-          id: string;
-          label: string;
-          character: string;
-          imageUrl: string;
-        }[] = [];
-
-        for (const row of data.cast ?? []) {
-          if (!row?.profile_path) continue;
-          if (seenProfiles.has(row.profile_path)) continue;
-          seenProfiles.add(row.profile_path);
-
-          const charName =
-            row.character?.trim() ||
-            row.roles?.[0]?.character?.trim() ||
-            row.name?.trim() ||
-            title;
-          const actorName = row.name?.trim() || charName;
-          avatars.push({
-            id: `${mediaType}-${tmdbId}-${row.id}`,
-            label: `${charName} (${actorName})`,
-            character: charName,
-            imageUrl: `https://image.tmdb.org/t/p/w300${row.profile_path}`,
-          });
-          if (avatars.length >= limit) break;
-        }
-
-        if (avatars.length === 0) return null;
-        return {
-          id: `${mediaType}-${tmdbId}`,
-          title,
-          avatars,
-        };
-      } catch {
-        return null;
-      }
-    };
 
     try {
-      let groups: {
-        id: string;
-        title: string;
-        avatars: {
-          id: string;
-          label: string;
-          character: string;
-          imageUrl: string;
-        }[];
-      }[] = [];
+      let groups: CharacterAvatarGroup[] = [];
 
       if (query.length > 0) {
-        const searchRes = await fetchTmdb<{
-          results?: {
-            id: number;
-            media_type?: string;
-            title?: string;
-            name?: string;
-          }[];
-        }>('/search/multi', { query, page: 1 }, lang);
-
-        const matches = (searchRes.results ?? [])
-          .filter(
-            (r) =>
-              Boolean(r?.id) &&
-              (r.media_type === 'movie' || r.media_type === 'tv')
-          )
-          .slice(0, 4);
-
-        const resolved = await Promise.all(
-          matches.map((m) =>
-            fetchCreditsForTitle(
-              m.media_type === 'tv' ? 'tv' : 'movie',
-              m.id,
-              m.title || m.name || query,
-              15
-            )
-          )
-        );
-        groups = resolved.filter(
-          (g): g is NonNullable<typeof g> => Boolean(g)
-        );
+        let localizedHint: string | undefined;
+        if (hasTmdbConfig()) {
+          const tmdbSearch = await fetchTmdb<{
+            results?: {
+              media_type?: string;
+              original_title?: string;
+              original_name?: string;
+            }[];
+          }>('/search/multi', { query, page: 1 }, lang).catch(() => null);
+          const firstMatch = (tmdbSearch?.results ?? []).find(
+            (r) => r.media_type === 'movie' || r.media_type === 'tv'
+          );
+          localizedHint =
+            firstMatch?.original_title || firstMatch?.original_name || undefined;
+        }
+        groups = await searchOfficialCharacterAvatars(query, localizedHint);
       } else {
-        const PRESET_SHOWS: {
-          mediaType: MediaType;
-          id: number;
-          title: string;
-          limit: number;
-        }[] = [
-          { mediaType: 'tv', id: 94997, title: 'House of the Dragon', limit: 10 },
-          { mediaType: 'tv', id: 1399, title: 'Game of Thrones', limit: 10 },
-          { mediaType: 'tv', id: 100088, title: 'The Last of Us', limit: 9 },
-          { mediaType: 'movie', id: 438631, title: 'Dune', limit: 8 },
-          { mediaType: 'tv', id: 66732, title: 'Stranger Things', limit: 15 },
-          { mediaType: 'tv', id: 60574, title: 'Peaky Blinders', limit: 6 },
-          { mediaType: 'tv', id: 1398, title: 'The Sopranos', limit: 7 },
-          { mediaType: 'movie', id: 671, title: 'Harry Potter', limit: 12 },
-        ];
-
-        const resolved = await Promise.all(
-          PRESET_SHOWS.map((show) =>
-            fetchCreditsForTitle(
-              show.mediaType,
-              show.id,
-              show.title,
-              show.limit
-            )
-          )
-        );
-        groups = resolved.filter(
-          (g): g is NonNullable<typeof g> => Boolean(g)
-        );
+        groups = await getPresetCharacterAvatarGroups();
       }
 
       if (groups.length > 0) {
@@ -1473,7 +1344,7 @@ async function startServer() {
           groups,
         });
       }
-      return res.json({ groups, source: 'tmdb' });
+      return res.json({ groups, source: 'official' });
     } catch {
       return res.json({ groups: [], source: 'curated' });
     }

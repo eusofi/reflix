@@ -57,6 +57,7 @@ interface TmdbAvatarGroup {
     label: string;
     character: string;
     imageUrl: string;
+    fit?: 'cover' | 'contain';
   }[];
 }
 
@@ -551,7 +552,6 @@ export function ProfileGateScreen({
                           avatarUrl={profile.avatarUrl}
                           name={profile.name}
                           isKids={profile.isKids}
-                          isLocked={locked}
                         />
 
                         {isManaging && (
@@ -564,9 +564,20 @@ export function ProfileGateScreen({
                         )}
                       </div>
 
-                      <span className="max-w-[136px] truncate text-sm font-medium text-[#d1d1d6] transition-colors group-hover:text-white sm:text-base">
-                        {profile.name}
-                      </span>
+                      <div className="flex flex-col items-center gap-1.5">
+                        <span className="max-w-[136px] truncate text-sm font-medium text-[#d1d1d6] transition-colors group-hover:text-white sm:text-base">
+                          {profile.name}
+                        </span>
+                        {locked && (
+                          <span
+                            aria-label="Perfil protegido por PIN"
+                            title="Perfil protegido por PIN"
+                            className="inline-flex items-center justify-center text-[#a1a1aa] transition-colors group-hover:text-white"
+                          >
+                            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
+                        )}
+                      </div>
                     </button>
                   );
                 })}
@@ -974,11 +985,11 @@ export function ProfileGateScreen({
               </div>
             </section>
 
-            {/* Live TMDB Character Packs */}
+            {/* Live Official Character Packs */}
             {loadingAvatars ? (
               <div className="flex items-center gap-2.5 py-6 text-xs text-[#9ca3af]">
                 <Loader2 className="h-4 w-4 animate-spin text-white/80" />
-                <span>Carregando personagens do TMDB...</span>
+                <span>Carregando personagens oficiais...</span>
               </div>
             ) : (
               visibleAvatarGroups.map((group) => (
@@ -989,6 +1000,7 @@ export function ProfileGateScreen({
                   <div className="grid grid-cols-5 gap-3 sm:grid-cols-6">
                     {group.avatars.map((char) => {
                       const selected = avatarUrl === char.imageUrl;
+                      const isContain = char.fit === 'contain';
                       return (
                         <button
                           key={char.id}
@@ -997,7 +1009,7 @@ export function ProfileGateScreen({
                           aria-label={char.label}
                           title={char.label}
                           aria-pressed={selected}
-                          className={`relative aspect-square overflow-hidden rounded-full bg-white/10 transition-transform hover:scale-[1.05] ${
+                          className={`relative aspect-square overflow-hidden rounded-full bg-[#12141c] transition-transform hover:scale-[1.05] ${
                             selected
                               ? 'ring-2 ring-[#e50914] ring-offset-2 ring-offset-[#050507]'
                               : 'ring-1 ring-white/15 opacity-90 hover:opacity-100'
@@ -1008,7 +1020,11 @@ export function ProfileGateScreen({
                             alt={char.label}
                             referrerPolicy="no-referrer"
                             loading="lazy"
-                            className="h-full w-full object-cover object-top"
+                            className={
+                              isContain
+                                ? 'h-full w-full object-contain object-center p-1.5'
+                                : 'h-full w-full object-cover object-top'
+                            }
                           />
                         </button>
                       );
@@ -1018,7 +1034,7 @@ export function ProfileGateScreen({
               ))
             )}
 
-            {/* Browse show characters from TMDB */}
+            {/* Browse show & movie characters */}
             <div className="space-y-4 border-t border-white/[0.08] pt-5 text-center">
               {!tmdbSearchOpen ? (
                 <button
@@ -1026,7 +1042,7 @@ export function ProfileGateScreen({
                   onClick={() => setTmdbSearchOpen(true)}
                   className="text-xs font-medium text-[#d1d5db] underline underline-offset-4 transition-colors hover:text-white"
                 >
-                  Procurar personagens de séries e filmes no TMDB
+                  Procurar personagens de séries e filmes
                 </button>
               ) : (
                 <form
@@ -1042,7 +1058,7 @@ export function ProfileGateScreen({
                       type="text"
                       value={tmdbSearchQuery}
                       onChange={(e) => setTmdbSearchQuery(e.target.value)}
-                      placeholder="Ex: Breaking Bad, Batman, Wandinha..."
+                      placeholder="Ex: Breaking Bad, Batman, Wandinha, Naruto..."
                       className="h-10 w-full rounded-full border border-white/15 bg-[#14151b] pl-9 pr-4 text-xs text-white placeholder-[#71717a] focus:border-white/40 focus:outline-none"
                     />
                   </div>

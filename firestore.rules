@@ -139,8 +139,8 @@ service cloud.firestore {
         (!('avatarUrl' in data) || data.avatarUrl == null || (
           data.avatarUrl is string &&
           data.avatarUrl.size() >= 30 &&
-          data.avatarUrl.size() <= 300 &&
-          data.avatarUrl.matches('^https://image\\.tmdb\\.org/t/p/(w185|w300|w500|original)/[a-zA-Z0-9_.\\-]+$')
+          data.avatarUrl.size() <= 500 &&
+          data.avatarUrl.matches('^https://(image\\.tmdb\\.org/t/p/(w185|w300|w500|original)/|static\\.tvmaze\\.com/uploads/images/|static\\.wikia\\.nocookie\\.net/[a-zA-Z0-9_\\-]+/images/|s4\\.anilist\\.co/file/anilistcdn/character/)[a-zA-Z0-9_./%\\-?=&~]+$')
         )) &&
         data.isKids is bool &&
         (!('isLocked' in data) || data.isLocked is bool) &&

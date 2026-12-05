@@ -89,10 +89,10 @@
         "avatarUrl": {
           "type": "string",
           "format": "uri",
-          "description": "Optional TMDB character portrait URL selected by the user.",
+          "description": "Optional official character portrait URL selected by the user.",
           "minLength": 30,
-          "maxLength": 300,
-          "pattern": "^https://image\\.tmdb\\.org/t/p/(w185|w300|w500|original)/[a-zA-Z0-9_.\\-]+$"
+          "maxLength": 500,
+          "pattern": "^https://(image\\.tmdb\\.org/t/p/(w185|w300|w500|original)/|static\\.tvmaze\\.com/uploads/images/|static\\.wikia\\.nocookie\\.net/[a-zA-Z0-9_\\-]+/images/|s4\\.anilist\\.co/file/anilistcdn/character/)[a-zA-Z0-9_./%\\-?=&~]+$"
         },
         "isKids": {
           "type": "boolean",

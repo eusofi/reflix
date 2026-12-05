@@ -1152,6 +1152,8 @@ export default function App() {
               name: 'Ye',
               avatarId: DEFAULT_AVATAR_ID,
               isKids: false,
+              isLocked: true,
+              pinHash: 'a'.repeat(64),
               displayLanguage: 'pt-BR',
               subtitleLanguage: 'pt-BR',
               autoplayNextEpisode: true,

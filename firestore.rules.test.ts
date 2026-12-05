@@ -61,6 +61,10 @@ test('firestore.rules enforces blueprint boundary limits and Dirty Dozen defense
     rulesText.includes(`size() <= ${profile.properties.avatarUrl.maxLength}`)
   );
   assert.ok(
+    rulesText.includes('static\\\\.tvmaze\\\\.com/uploads/images/') &&
+      rulesText.includes('static\\\\.wikia\\\\.nocookie\\\\.net/')
+  );
+  assert.ok(
     rulesText.includes(`size() == ${profile.properties.pinHash.maxLength}`)
   );
   assert.match(rulesText, /data\.dataUsage in \['low', 'medium', 'high'\]/);

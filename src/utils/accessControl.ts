@@ -12,13 +12,14 @@ export const EMAIL_MAX_LENGTH = 160;
 export const DISPLAY_NAME_MAX_LENGTH = 80;
 export const PROFILE_NAME_MAX_LENGTH = 32;
 export const AVATAR_ID_MAX_LENGTH = 64;
-export const AVATAR_URL_MAX_LENGTH = 300;
+export const AVATAR_URL_MAX_LENGTH = 500;
 export const MAX_PROFILES_PER_ACCOUNT = 5;
 
 export const EMAIL_PATTERN = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
 export const AVATAR_ID_PATTERN = /^[a-zA-Z0-9_\-]+$/;
-export const TMDB_AVATAR_URL_PATTERN =
-  /^https:\/\/image\.tmdb\.org\/t\/p\/(w185|w300|w500|original)\/[a-zA-Z0-9_.\-]+$/;
+export const OFFICIAL_CHARACTER_AVATAR_URL_PATTERN =
+  /^https:\/\/(image\.tmdb\.org\/t\/p\/(w185|w300|w500|original)\/|static\.tvmaze\.com\/uploads\/images\/|static\.wikia\.nocookie\.net\/[a-zA-Z0-9_\-]+\/images\/|s4\.anilist\.co\/file\/anilistcdn\/character\/)[a-zA-Z0-9_./%\-?=&~]+$/;
+export const TMDB_AVATAR_URL_PATTERN = OFFICIAL_CHARACTER_AVATAR_URL_PATTERN;
 export const PROFILE_PIN_PATTERN = /^[0-9]{4}$/;
 export const PIN_HASH_PATTERN = /^[a-f0-9]{64}$/;
 export const LANGUAGE_CODE_PATTERN = /^[a-z]{2}(-[A-Z]{2})?$/;
@@ -68,14 +69,18 @@ export function isValidAvatarId(avatarId: string): boolean {
   );
 }
 
-export function isValidTmdbAvatarUrl(url: string | null | undefined): url is string {
+export function isValidCharacterAvatarUrl(
+  url: string | null | undefined
+): url is string {
   return (
     typeof url === 'string' &&
     url.length >= 30 &&
     url.length <= AVATAR_URL_MAX_LENGTH &&
-    TMDB_AVATAR_URL_PATTERN.test(url)
+    OFFICIAL_CHARACTER_AVATAR_URL_PATTERN.test(url)
   );
 }
+
+export const isValidTmdbAvatarUrl = isValidCharacterAvatarUrl;
 
 export function isValidProfilePin(pin: string): boolean {
   return typeof pin === 'string' && PROFILE_PIN_PATTERN.test(pin);

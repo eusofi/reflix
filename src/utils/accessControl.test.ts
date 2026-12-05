@@ -49,7 +49,26 @@ test('sanitizeProfileName, isValidAvatarId, and isValidTmdbAvatarUrl enforce blu
     isValidTmdbAvatarUrl('https://image.tmdb.org/t/p/w300/abcDEF123.jpg'),
     true
   );
+  assert.equal(
+    isValidTmdbAvatarUrl(
+      'https://static.tvmaze.com/uploads/images/medium_portrait/626/1565190.jpg'
+    ),
+    true
+  );
+  assert.equal(
+    isValidTmdbAvatarUrl(
+      'https://static.wikia.nocookie.net/harrypotter/images/c/ce/Harry_Potter_DHF1.jpg/revision/latest/scale-to-width-down/225?cb=20140603201724'
+    ),
+    true
+  );
+  assert.equal(
+    isValidTmdbAvatarUrl(
+      'https://s4.anilist.co/file/anilistcdn/character/large/b40881-F3gr1PkreDvj.png'
+    ),
+    true
+  );
   assert.equal(isValidTmdbAvatarUrl('https://evil.example.com/a.jpg'), false);
+  assert.equal(isValidTmdbAvatarUrl('javascript:alert(1)'), false);
   assert.equal(isValidTmdbAvatarUrl(null), false);
 });
 

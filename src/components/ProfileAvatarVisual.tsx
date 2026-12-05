@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { Lock } from 'lucide-react';
 import { getProfileAvatarOption } from '../data/profileAvatars';
 import { isValidTmdbAvatarUrl } from '../utils/accessControl';
 
@@ -8,7 +7,6 @@ interface ProfileAvatarVisualProps {
   avatarUrl?: string | null;
   name?: string;
   isKids?: boolean;
-  isLocked?: boolean;
   className?: string;
 }
 
@@ -17,7 +15,6 @@ export function ProfileAvatarVisual({
   avatarUrl,
   name,
   isKids = false,
-  isLocked = false,
   className = '',
 }: ProfileAvatarVisualProps) {
   const option = getProfileAvatarOption(avatarId);
@@ -131,15 +128,6 @@ export function ProfileAvatarVisual({
       {isKids && (
         <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-amber-300 backdrop-blur-sm">
           KIDS
-        </span>
-      )}
-
-      {isLocked && (
-        <span
-          aria-label="Perfil protegido por PIN"
-          className="pointer-events-none absolute left-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/75 text-white backdrop-blur-sm"
-        >
-          <Lock className="h-2.5 w-2.5" aria-hidden="true" />
         </span>
       )}
     </div>
