@@ -5,16 +5,14 @@ import type {
   CatalogResponse,
   MediaItem,
   NavSection,
-  PreferredPlayerSource,
   StreamingPlatformSlug,
   StremioAddon,
 } from '../types/media';
 import { filterMediaCatalog, getMediaKey } from '../utils/media';
 import { getPlatformBySlug } from '../utils/platforms';
 import {
+  ensureDefaultMemberAddons,
   loadInstalledAddons,
-  loadPreferredSource,
-  savePreferredSource,
 } from '../utils/stremio';
 import {
   createEmptyTasteProfile,
@@ -63,9 +61,6 @@ export function DevCatalogPreview() {
   const [installedAddons, setInstalledAddons] = useState<StremioAddon[]>(
     loadInstalledAddons
   );
-  const [preferredSource, setPreferredSource] = useState<PreferredPlayerSource>(
-    loadPreferredSource
-  );
   const [tasteProfile, setTasteProfile] = useState<TasteProfile>(() =>
     loadTasteProfile()
   );
@@ -76,10 +71,6 @@ export function DevCatalogPreview() {
     if (isDark) root.classList.add('dark');
     else root.classList.remove('dark');
   }, [isDark]);
-
-  useEffect(() => {
-    savePreferredSource(preferredSource);
-  }, [preferredSource]);
 
   useEffect(() => {
     saveTasteProfile(tasteProfile);
@@ -235,10 +226,11 @@ export function DevCatalogPreview() {
           <WatchView
             item={selectedMedia}
             isSaved={watchlistKeys.has(getMediaKey(selectedMedia))}
-            addons={installedAddons}
-            preferredSource={preferredSource}
+            watchlistKeys={watchlistKeys}
+            addons={ensureDefaultMemberAddons(installedAddons)}
             devMode
             onOpenSettings={() => setSettingsOpen(true)}
+            onSelectMedia={handleOpenMedia}
             onProgressUpdate={(payload) => {
               const key = getMediaKey(payload.media);
               if (!tasteRecordedKeysRef.current.has(key) && payload.currentTime >= 10) {
@@ -371,8 +363,6 @@ export function DevCatalogPreview() {
         onRemoveAddon={(id) =>
           setInstalledAddons((prev) => prev.filter((a) => a.id !== id))
         }
-        preferredSource={preferredSource}
-        onChangePreferredSource={setPreferredSource}
         isDark={isDark}
         onToggleTheme={() => setIsDark((prev) => !prev)}
         tasteProfile={tasteProfile}

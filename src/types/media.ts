@@ -22,6 +22,7 @@ export interface CastMember {
   id: number;
   name: string;
   character: string;
+  profileUrl?: string | null;
 }
 
 export interface MediaAwardInfo {
@@ -47,6 +48,10 @@ export interface MediaItem {
   genreIds: number[];
   genres: string[];
   runtime?: number | null;
+  releaseDate?: string;
+  status?: string;
+  originalLanguage?: string;
+  studios?: string[];
   seasons?: SeasonSummary[];
   cast?: CastMember[];
   directorOrCreator?: string;
@@ -175,7 +180,7 @@ export interface StremioStreamsResponse {
   imdbId?: string;
 }
 
-export type PreferredPlayerSource = 'vidrift' | 'stremio';
+export type PreferredPlayerSource = 'stremio';
 
 export interface AllowedUserRecord {
   emailLower: string;

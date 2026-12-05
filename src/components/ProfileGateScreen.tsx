@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -15,7 +15,9 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  CLASSIC_AVATARS,
   DEFAULT_AVATAR_ID,
+  FRANCHISE_AVATAR_GROUPS,
   PROFILE_AVATARS,
 } from '../data/profileAvatars';
 import { SUPPORTED_LANGUAGES } from '../i18n/translations';
@@ -174,9 +176,7 @@ export function ProfileGateScreen({
     'display' | 'subtitle' | null
   >(null);
 
-  // Avatar gallery state
-  const [avatarGroups, setAvatarGroups] = useState<TmdbAvatarGroup[]>([]);
-  const [loadingAvatars, setLoadingAvatars] = useState<boolean>(false);
+  // Avatar gallery search state
   const [tmdbSearchOpen, setTmdbSearchOpen] = useState<boolean>(false);
   const [tmdbSearchQuery, setTmdbSearchQuery] = useState<string>('');
   const [searchGroups, setSearchGroups] = useState<TmdbAvatarGroup[]>([]);
@@ -193,33 +193,6 @@ export function ProfileGateScreen({
   const [saving, setSaving] = useState<boolean>(false);
   const [deleting, setDeleting] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
-
-  // Load curated TMDB character avatar packs when opening the avatar picker
-  useEffect(() => {
-    if (!editorOpen || editorView !== 'avatar' || avatarGroups.length > 0) {
-      return;
-    }
-    let active = true;
-    setLoadingAvatars(true);
-    fetch(`/api/tmdb/character-avatars?lang=${encodeURIComponent(displayLanguage)}`)
-      .then((res) =>
-        res.ok ? (res.json() as Promise<{ groups?: TmdbAvatarGroup[] }>) : null
-      )
-      .then((data) => {
-        if (!active) return;
-        setAvatarGroups(data?.groups ?? []);
-      })
-      .catch(() => {
-        if (active) setAvatarGroups([]);
-      })
-      .finally(() => {
-        if (active) setLoadingAvatars(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [editorOpen, editorView, avatarGroups.length, displayLanguage]);
 
   const openCreateEditor = () => {
     setEditingProfile(null);
@@ -423,8 +396,7 @@ export function ProfileGateScreen({
   };
 
   const canAddMore = profiles.length < MAX_PROFILES_PER_ACCOUNT;
-  const visibleAvatarGroups =
-    tmdbSearchOpen && searchGroups.length > 0 ? searchGroups : avatarGroups;
+  const hasActiveSearchResults = tmdbSearchOpen && searchGroups.length > 0;
 
   return (
     <div className="relative flex min-h-screen flex-col justify-between overflow-hidden bg-[#050507] text-[#f5f5f7]">
@@ -956,43 +928,80 @@ export function ProfileGateScreen({
               Escolher um Avatar
             </h1>
 
-            {/* Default REFLIX Avatars (Circular Grid) */}
-            <section className="space-y-3">
-              <h2 className="text-xs font-semibold text-[#d1d5db]">Padrão</h2>
-              <div className="grid grid-cols-5 gap-3 sm:grid-cols-6">
-                {PROFILE_AVATARS.map((opt) => {
-                  const selected = !avatarUrl && avatarId === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        setAvatarId(opt.id);
-                        setAvatarUrl(null);
-                      }}
-                      aria-label={opt.label}
-                      aria-pressed={selected}
-                      className={`relative aspect-square overflow-hidden rounded-full transition-transform hover:scale-[1.05] ${
-                        selected
-                          ? 'ring-2 ring-[#e50914] ring-offset-2 ring-offset-[#050507]'
-                          : 'ring-1 ring-white/15 opacity-90 hover:opacity-100'
-                      }`}
-                    >
-                      <ProfileAvatarVisual avatarId={opt.id} />
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
+            {!hasActiveSearchResults ? (
+              <>
+                {/* Clássicos REFLIX (10 local mascots) */}
+                <section className="space-y-3" data-testid="avatar-group-classics">
+                  <h2 className="text-xs font-semibold text-[#d1d5db]">
+                    Clássicos REFLIX
+                  </h2>
+                  <div className="grid grid-cols-5 gap-3 sm:grid-cols-6">
+                    {CLASSIC_AVATARS.map((opt) => {
+                      const selected = !avatarUrl && avatarId === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setAvatarId(opt.id);
+                            setAvatarUrl(null);
+                          }}
+                          aria-label={opt.label}
+                          title={opt.label}
+                          aria-pressed={selected}
+                          className={`relative aspect-square overflow-hidden rounded-full transition-transform hover:scale-[1.05] ${
+                            selected
+                              ? 'ring-2 ring-[#e50914] ring-offset-2 ring-offset-[#050507]'
+                              : 'ring-1 ring-white/15 opacity-90 hover:opacity-100'
+                          }`}
+                        >
+                          <ProfileAvatarVisual avatarId={opt.id} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
 
-            {/* Live Official Character Packs */}
-            {loadingAvatars ? (
-              <div className="flex items-center gap-2.5 py-6 text-xs text-[#9ca3af]">
-                <Loader2 className="h-4 w-4 animate-spin text-white/80" />
-                <span>Carregando personagens oficiais...</span>
-              </div>
+                {/* 8 Official Local Franchise Character Packs (85 avatars) */}
+                {FRANCHISE_AVATAR_GROUPS.map((group) => (
+                  <section
+                    key={group.id}
+                    data-testid={`avatar-group-${group.id}`}
+                    className="space-y-3"
+                  >
+                    <h2 className="text-xs font-semibold text-[#d1d5db]">
+                      {group.title}
+                    </h2>
+                    <div className="grid grid-cols-5 gap-3 sm:grid-cols-6">
+                      {group.avatars.map((opt) => {
+                        const selected = !avatarUrl && avatarId === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setAvatarId(opt.id);
+                              setAvatarUrl(null);
+                            }}
+                            aria-label={opt.label}
+                            title={opt.label}
+                            aria-pressed={selected}
+                            className={`relative aspect-square overflow-hidden rounded-full transition-transform hover:scale-[1.05] ${
+                              selected
+                                ? 'ring-2 ring-[#e50914] ring-offset-2 ring-offset-[#050507]'
+                                : 'ring-1 ring-white/15 opacity-90 hover:opacity-100'
+                            }`}
+                          >
+                            <ProfileAvatarVisual avatarId={opt.id} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))}
+              </>
             ) : (
-              visibleAvatarGroups.map((group) => (
+              searchGroups.map((group) => (
                 <section key={group.id} className="space-y-3">
                   <h2 className="text-xs font-semibold text-[#d1d5db]">
                     {group.title}

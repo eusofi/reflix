@@ -407,7 +407,7 @@ export function FeaturedSpotlight({
             onError={() => {
               setHasConfirmedPlayback(false);
             }}
-            className={`pointer-events-none absolute inset-0 h-full w-full scale-[1.34] object-cover object-center transition-opacity duration-500 sm:scale-[1.18] lg:scale-[1.08] ${
+            className={`pointer-events-none absolute inset-0 h-full w-full scale-[1.44] object-cover object-center transition-opacity duration-500 sm:scale-[1.28] lg:scale-[1.18] ${
               trailerStream && hasConfirmedPlayback
                 ? 'z-[5] opacity-100'
                 : 'z-0 opacity-0'

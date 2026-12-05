@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  DEFAULT_FENIXFLIX_ADDON,
+  DEFAULT_FENIXFLIX_MANIFEST_URL,
   buildStremioVideoIds,
   buildTorrentPlaybackUrl,
+  ensureDefaultMemberAddons,
   getAddonBaseUrl,
   getPlayableStreamUrl,
+  loadPreferredSource,
   normalizeStremioManifestUrl,
   normalizeStremioStream,
   parseStremioManifest,
@@ -176,4 +180,32 @@ test('pickPreferredPlayableStream prioritizes direct streams and falls back to t
     pickPreferredPlayableStream([torrentOnly, direct], { includeTorrents: true })?.kind,
     'direct'
   );
+});
+
+test('ensureDefaultMemberAddons auto-installs FenixFlix and preserves user addons and toggles', () => {
+  const initial = ensureDefaultMemberAddons([]);
+  assert.equal(initial.length, 1);
+  assert.equal(initial[0].id, 'com.fenixflix');
+  assert.equal(initial[0].manifestUrl, DEFAULT_FENIXFLIX_MANIFEST_URL);
+  assert.equal(initial[0].enabled, true);
+  assert.ok(initial[0].idPrefixes.includes('tmdb'));
+
+  const customAddon = parseStremioManifest(
+    { id: 'com.custom.addon', name: 'Meu Addon', version: '1.0.0', resources: ['stream'], types: ['movie'] },
+    'https://custom.example.com/manifest.json',
+    5000
+  );
+
+  const mergedWithCustom = ensureDefaultMemberAddons([customAddon]);
+  assert.equal(mergedWithCustom.length, 2);
+  assert.equal(mergedWithCustom[0].id, 'com.fenixflix');
+  assert.equal(mergedWithCustom[1].id, 'com.custom.addon');
+
+  const disabledFenix = ensureDefaultMemberAddons([
+    { ...DEFAULT_FENIXFLIX_ADDON, enabled: false },
+    customAddon,
+  ]);
+  assert.equal(disabledFenix.length, 2);
+  assert.equal(disabledFenix[0].enabled, false);
+  assert.equal(loadPreferredSource(), 'stremio');
 });

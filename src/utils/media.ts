@@ -1,54 +1,5 @@
 import type { EpisodeInfo, MediaItem, MediaType, SeasonSummary } from '../types/media';
 
-export interface VidriftEmbedOptions {
-  mediaType: MediaType;
-  tmdbId: number;
-  season?: number;
-  episode?: number;
-  title?: string;
-  brandColor?: string;
-  posterUrl?: string | null;
-}
-
-/**
- * Builds an embed URL compliant with https://vidrift.net/docs
- * - Movie: https://embed.vidrift.net/embed/movie/{tmdb_id}
- * - TV:    https://embed.vidrift.net/embed/tv/{tmdb_id}/{season}/{episode}
- */
-export function buildVidriftEmbedUrl(options: VidriftEmbedOptions): string {
-  const { mediaType, tmdbId, title, brandColor = '0b57d0', posterUrl } = options;
-
-  if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
-    throw new Error(`Invalid TMDB ID: ${tmdbId}`);
-  }
-
-  const season = Math.max(1, Math.floor(options.season ?? 1));
-  const episode = Math.max(1, Math.floor(options.episode ?? 1));
-
-  const basePath =
-    mediaType === 'tv'
-      ? `https://embed.vidrift.net/embed/tv/${tmdbId}/${season}/${episode}`
-      : `https://embed.vidrift.net/embed/movie/${tmdbId}`;
-
-  const params = new URLSearchParams();
-  params.set('brand', 'REFLIX');
-
-  const cleanColor = brandColor.replace(/^#/, '');
-  if (/^[0-9a-fA-F]{6}$/.test(cleanColor)) {
-    params.set('brandColor', cleanColor);
-  }
-
-  if (title && title.trim().length > 0) {
-    params.set('title', title.trim().slice(0, 80));
-  }
-
-  if (posterUrl && posterUrl.startsWith('https://')) {
-    params.set('poster', posterUrl);
-  }
-
-  return `${basePath}?${params.toString()}`;
-}
-
 export function normalizeText(value: string): string {
   return value
     .normalize('NFD')

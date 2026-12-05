@@ -8,6 +8,7 @@ import {
 import Hls from 'hls.js';
 import {
   AlertCircle,
+  Check,
   Cpu,
   Expand,
   Loader2,
@@ -16,16 +17,24 @@ import {
   Pause,
   PictureInPicture2,
   Play,
+  Puzzle,
   RotateCcw,
   RotateCw,
   Scan,
+  Settings,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Volume1,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { MediabunnyInspectionResult } from '../types/media';
+import type {
+  MediabunnyInspectionResult,
+  StremioAddon,
+  StremioStreamItem,
+} from '../types/media';
+import { getPlayableStreamUrl } from '../utils/stremio';
 import {
   MediabunnyCanvasEngine,
   formatMediabunnyTrackSummary,
@@ -74,6 +83,14 @@ interface StremioStreamPlayerProps {
   isUsingProxy?: boolean;
   isUsingCompatHls?: boolean;
   hlsStartOffsetSec?: number;
+  addons?: StremioAddon[];
+  streams?: StremioStreamItem[];
+  selectedStreamUid?: string | null;
+  loadingStreams?: boolean;
+  compatHlsLoading?: boolean;
+  onSelectStream?: (stream: StremioStreamItem) => void;
+  onOpenManageAddons?: () => void;
+  onTriggerCompatHls?: () => void;
   onRequestProxyFallback?: () => void;
   onRequestCompatHlsFallback?: (atSec: number, reason: string) => void;
   onCompatHlsSeekOutOfRange?: (targetSec: number) => void;
@@ -82,7 +99,7 @@ interface StremioStreamPlayerProps {
   onEnded: () => void;
 }
 
-type ActiveControlPanel = 'audio' | 'brightness' | 'mediabunny' | null;
+type ActiveControlPanel = 'audio' | 'brightness' | 'mediabunny' | 'addons' | null;
 
 export function StremioStreamPlayer({
   src,
@@ -98,6 +115,14 @@ export function StremioStreamPlayer({
   isUsingProxy = false,
   isUsingCompatHls = false,
   hlsStartOffsetSec = 0,
+  addons = [],
+  streams = [],
+  selectedStreamUid = null,
+  loadingStreams = false,
+  compatHlsLoading = false,
+  onSelectStream,
+  onOpenManageAddons,
+  onTriggerCompatHls,
   onRequestProxyFallback,
   onRequestCompatHlsFallback,
   onCompatHlsSeekOutOfRange,
@@ -210,6 +235,7 @@ export function StremioStreamPlayer({
 
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
   const [activePanel, setActivePanel] = useState<ActiveControlPanel>(null);
+  const [addonFilterInPlayer, setAddonFilterInPlayer] = useState<string>('all');
   const [hudToast, setHudToast] = useState<{
     label: string;
     value: string;
@@ -2029,6 +2055,199 @@ export function StremioStreamPlayer({
         </div>
       )}
 
+      {activePanel === 'addons' && (
+        <div
+          role="dialog"
+          aria-label="Addons instalados e fontes de stream"
+          data-testid="player-addons-popover"
+          onClick={(e) => e.stopPropagation()}
+          className="absolute bottom-20 right-3 z-40 flex max-h-[min(66vh,360px)] w-[min(360px,calc(100%-24px))] flex-col rounded-2xl border border-white/20 bg-[#14171f]/94 p-3.5 text-white shadow-[0_22px_54px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-2xl sm:bottom-24 sm:right-5"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <Settings className="h-4 w-4 shrink-0 text-[#38bdf8]" aria-hidden="true" />
+              <span className="truncate font-display text-xs font-semibold tracking-tight text-white">
+                Addons e Fontes
+              </span>
+            </div>
+            {onOpenManageAddons && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActivePanel(null);
+                  onOpenManageAddons();
+                }}
+                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/10 px-2.5 text-[11px] font-medium text-white/90 transition-colors hover:bg-white/20"
+              >
+                <Puzzle className="h-3 w-3" aria-hidden="true" />
+                <span>Gerenciar</span>
+              </button>
+            )}
+          </div>
+
+          <div className="mt-2.5 flex-1 space-y-3 overflow-y-auto pr-1">
+            {addons.length > 0 && (
+              <div>
+                <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/55">
+                  Addons instalados ({addons.filter((a) => a.enabled).length})
+                </p>
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setAddonFilterInPlayer('all')}
+                    className={`flex w-full items-center justify-between rounded-xl border px-2.5 py-2 text-left text-xs transition-colors ${
+                      addonFilterInPlayer === 'all'
+                        ? 'border-[#0a84ff]/60 bg-[#0a84ff]/20 text-white'
+                        : 'border-white/10 bg-white/[0.04] text-white/80 hover:bg-white/[0.09]'
+                    }`}
+                  >
+                    <span className="font-medium">Todos os addons ativos</span>
+                    <span className="font-mono text-[10px] text-white/65 tabular-nums">
+                      {streams.length} {streams.length === 1 ? 'opção' : 'opções'}
+                    </span>
+                  </button>
+
+                  {addons
+                    .filter((a) => a.enabled)
+                    .map((addon) => {
+                      const count = streams.filter(
+                        (s) => s.addonId === addon.id || s.addonName === addon.name
+                      ).length;
+                      const isActiveFilter = addonFilterInPlayer === addon.name;
+                      const isDefaultAddon = addon.id === 'com.fenixflix';
+                      return (
+                        <button
+                          key={addon.id}
+                          type="button"
+                          onClick={() => {
+                            setAddonFilterInPlayer((prev) =>
+                              prev === addon.name ? 'all' : addon.name
+                            );
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs transition-colors ${
+                            isActiveFilter
+                              ? 'border-[#0a84ff]/60 bg-[#0a84ff]/22 text-white'
+                              : 'border-white/10 bg-white/[0.05] text-white/85 hover:bg-white/[0.1]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="truncate font-medium">{addon.name}</span>
+                            {isDefaultAddon && (
+                              <span className="shrink-0 rounded-md border border-emerald-400/35 bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-200">
+                                Padrão
+                              </span>
+                            )}
+                          </div>
+                          <span className="shrink-0 font-mono text-[10px] text-white/65 tabular-nums">
+                            {loadingStreams
+                              ? '...'
+                              : `${count} ${count === 1 ? 'stream' : 'streams'}`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/55">
+                Fontes disponíveis neste título
+              </p>
+              {loadingStreams ? (
+                <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-xs text-white/75">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  <span>Buscando streams...</span>
+                </div>
+              ) : (() => {
+                  const filtered =
+                    addonFilterInPlayer === 'all'
+                      ? streams
+                      : streams.filter((s) => s.addonName === addonFilterInPlayer);
+                  const playableList = filtered
+                    .filter((s) => Boolean(getPlayableStreamUrl(s)))
+                    .slice(0, 12);
+
+                  if (playableList.length === 0) {
+                    return (
+                      <p className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-[11px] text-white/65">
+                        {streams.length === 0
+                          ? 'Nenhuma fonte alternativa carregada no momento.'
+                          : 'Nenhuma fonte reproduzível encontrada para este addon.'}
+                      </p>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-1.5">
+                      {playableList.map((stream) => {
+                        const isSelected = selectedStreamUid === stream.uid;
+                        return (
+                          <button
+                            key={stream.uid}
+                            type="button"
+                            onClick={() => {
+                              onSelectStream?.(stream);
+                              showToast('Fonte', `${stream.addonName} · ${stream.label}`);
+                              setActivePanel(null);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs transition-colors ${
+                              isSelected
+                                ? 'border-[#0a84ff]/70 bg-[#0a84ff]/28 text-white'
+                                : 'border-white/10 bg-white/[0.05] text-white/85 hover:bg-white/[0.12]'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate font-semibold">
+                                  {stream.label}
+                                </span>
+                                <span className="shrink-0 font-mono text-[10px] text-white/60">
+                                  · {stream.addonName}
+                                </span>
+                              </div>
+                              {stream.description && (
+                                <p className="mt-0.5 line-clamp-1 text-[10px] text-white/60">
+                                  {stream.description}
+                                </p>
+                              )}
+                            </div>
+                            {isSelected && (
+                              <Check
+                                className="h-3.5 w-3.5 shrink-0 text-sky-300"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+            </div>
+
+            {onTriggerCompatHls && !isUsingCompatHls && (
+              <button
+                type="button"
+                disabled={compatHlsLoading}
+                onClick={() => {
+                  onTriggerCompatHls();
+                  setActivePanel(null);
+                }}
+                className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/18 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-500/28 disabled:opacity-50"
+              >
+                {compatHlsLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>Modo Compatível H.264</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Bottom Apple Liquid Glass Control Dock */}
       <div
         onClick={(e) => e.stopPropagation()}
@@ -2255,6 +2474,25 @@ export function StremioStreamPlayer({
                 className="inline-flex h-9 min-w-[36px] items-center justify-center rounded-xl px-2 font-mono text-[11px] font-semibold text-white/90 tabular-nums transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white shrink-0"
               >
                 {playbackRate}x
+              </button>
+
+              {/* Settings Gear: Installed Addons & Stream Switcher */}
+              <button
+                type="button"
+                data-testid="player-settings-gear-button"
+                onClick={() =>
+                  setActivePanel((prev) => (prev === 'addons' ? null : 'addons'))
+                }
+                aria-expanded={activePanel === 'addons'}
+                aria-label="Configurações de addons e fontes"
+                title="Addons instalados e fontes"
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-xl transition-colors focus-visible:outline-2 focus-visible:outline-white shrink-0 ${
+                  activePanel === 'addons'
+                    ? 'bg-[#0a84ff]/35 text-white'
+                    : 'text-white/90 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                <Settings className="h-4 w-4" aria-hidden="true" />
               </button>
 
               {/* Picture-in-Picture */}

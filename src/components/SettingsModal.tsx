@@ -32,7 +32,6 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from '../i18n/translations';
 import type {
   AllowedUserRecord,
-  PreferredPlayerSource,
   StremioAddon,
 } from '../types/media';
 import {
@@ -72,8 +71,6 @@ interface SettingsModalProps {
   onInstallAddon: (addon: StremioAddon) => void;
   onToggleAddon: (addonId: string) => void;
   onRemoveAddon: (addonId: string) => void;
-  preferredSource: PreferredPlayerSource;
-  onChangePreferredSource: (source: PreferredPlayerSource) => void;
   isDark: boolean;
   onToggleTheme: () => void;
   tasteProfile?: TasteProfile;
@@ -91,8 +88,6 @@ export function SettingsModal({
   onInstallAddon,
   onToggleAddon,
   onRemoveAddon,
-  preferredSource,
-  onChangePreferredSource,
   isDark,
   onToggleTheme,
   tasteProfile,
@@ -1033,38 +1028,8 @@ export function SettingsModal({
                     )}
                   </div>
 
-                  {/* Source & Appearance Preferences */}
-                  <div className="grid gap-4 border-t border-black/[0.08] pt-5 dark:border-white/[0.08] sm:grid-cols-2">
-                    <div className="space-y-2">
-                      <span className="block text-xs font-medium text-[#6e6e73] dark:text-[#98989d]">
-                        {t.settingsDefaultSourceLabel}
-                      </span>
-                      <div className="flex items-center gap-1 rounded-xl border border-black/[0.06] bg-black/[0.03] p-1 dark:border-white/[0.08] dark:bg-white/[0.04]">
-                        <button
-                          type="button"
-                          onClick={() => onChangePreferredSource('vidrift')}
-                          className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                            preferredSource === 'vidrift'
-                              ? 'glass-active-pill text-[#1d1d1f] dark:text-[#f2f3f5]'
-                              : 'text-[#6e6e73] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:text-[#f2f3f5]'
-                          }`}
-                        >
-                          VidRift
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onChangePreferredSource('stremio')}
-                          className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                            preferredSource === 'stremio'
-                              ? 'glass-active-pill text-[#1d1d1f] dark:text-[#f2f3f5]'
-                              : 'text-[#6e6e73] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:text-[#f2f3f5]'
-                          }`}
-                        >
-                          Addons Stremio
-                        </button>
-                      </div>
-                    </div>
-
+                  {/* Appearance Preferences */}
+                  <div className="border-t border-black/[0.08] pt-5 dark:border-white/[0.08]">
                     <div className="space-y-2">
                       <span className="block text-xs font-medium text-[#6e6e73] dark:text-[#98989d]">
                         {t.settingsThemeLabel}

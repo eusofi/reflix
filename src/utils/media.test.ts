@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildFallbackEpisodes,
-  buildVidriftEmbedUrl,
   buildYouTubeTrailerEmbedUrl,
   clampSeasonAndEpisode,
   filterMediaCatalog,
@@ -43,38 +42,6 @@ const SAMPLE_ITEMS: MediaItem[] = [
     genres: ['Drama', 'Crime'],
   },
 ];
-
-test('buildVidriftEmbedUrl builds movie embed URL with brand customization', () => {
-  const url = buildVidriftEmbedUrl({
-    mediaType: 'movie',
-    tmdbId: 693134,
-    title: 'Duna: Parte Dois',
-    brandColor: '#0b57d0',
-  });
-  assert.ok(url.startsWith('https://embed.vidrift.net/embed/movie/693134?'));
-  assert.ok(url.includes('brand=REFLIX'));
-  assert.ok(url.includes('brandColor=0b57d0'));
-  assert.ok(url.includes('title=Duna'));
-});
-
-test('buildVidriftEmbedUrl builds tv embed URL with season and episode', () => {
-  const url = buildVidriftEmbedUrl({
-    mediaType: 'tv',
-    tmdbId: 1399,
-    season: 2,
-    episode: 9,
-  });
-  assert.ok(url.startsWith('https://embed.vidrift.net/embed/tv/1399/2/9?'));
-});
-
-test('buildVidriftEmbedUrl throws on invalid tmdbId', () => {
-  assert.throws(() =>
-    buildVidriftEmbedUrl({ mediaType: 'movie', tmdbId: 0 })
-  );
-  assert.throws(() =>
-    buildVidriftEmbedUrl({ mediaType: 'tv', tmdbId: -5 })
-  );
-});
 
 test('filterMediaCatalog filters by type, genre, query (accent-insensitive), and watchlist', () => {
   assert.equal(filterMediaCatalog(SAMPLE_ITEMS, { mediaType: 'tv' }).length, 1);

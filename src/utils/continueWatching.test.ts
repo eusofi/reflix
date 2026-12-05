@@ -6,76 +6,12 @@ import {
   formatPlaybackTimestamp,
   formatRemainingTime,
   isPlaybackCompleted,
-  parseVidriftMessage,
-  pickNextVidriftServer,
   removeContinueWatching,
   upsertContinueWatching,
 } from './continueWatching';
 
 const sampleMovie = CURATED_CATALOG[0];
 const sampleSeries = CURATED_CATALOG.find((item) => item.mediaType === 'tv')!;
-
-test('parseVidriftMessage validates origin and parses real player events including string tmdbId and providers', () => {
-  assert.equal(
-    parseVidriftMessage('https://evil.example.com', {
-      type: 'vidrift:progress',
-      currentTime: 120,
-      duration: 3600,
-    }),
-    null
-  );
-
-  const parsed = parseVidriftMessage('https://embed.vidrift.net', {
-    type: 'vidrift:progress',
-    tmdbId: String(sampleMovie.id),
-    mediaType: 'movie',
-    currentTime: 1845.6,
-    duration: 6600,
-  });
-
-  assert.equal(parsed?.type, 'vidrift:progress');
-  assert.equal(parsed?.tmdbId, sampleMovie.id);
-  assert.equal(parsed?.currentTime, 1845.6);
-  assert.equal(parsed?.duration, 6600);
-
-  const providersEvt = parseVidriftMessage('https://embed.vidrift.net', {
-    type: 'vidrift:providers',
-    current: 'orion',
-    providers: [
-      { value: 'orion', label: 'Orion', state: '' },
-      { value: 'vela', label: 'Vela', state: 'failed' },
-      { value: 'atlas', label: 'Atlas', state: 'ready' },
-    ],
-  });
-  assert.equal(providersEvt?.type, 'vidrift:providers');
-  assert.equal(providersEvt?.currentServer, 'orion');
-  assert.equal(providersEvt?.servers?.length, 3);
-});
-
-test('pickNextVidriftServer skips failed and already-tried servers and prefers ready servers', () => {
-  const servers = [
-    { value: 'orion', label: 'Orion', state: '' },
-    { value: 'vela', label: 'Vela', state: 'failed' },
-    { value: 'titan', label: 'Titan', state: '' },
-    { value: 'atlas', label: 'Atlas', state: 'ready' },
-  ];
-  const next = pickNextVidriftServer(servers, new Set(['orion']), 'orion');
-  assert.equal(next?.value, 'atlas');
-
-  const fallback = pickNextVidriftServer(
-    servers,
-    new Set(['orion', 'atlas']),
-    'atlas'
-  );
-  assert.equal(fallback?.value, 'titan');
-
-  const exhausted = pickNextVidriftServer(
-    servers,
-    new Set(['orion', 'atlas', 'titan']),
-    'titan'
-  );
-  assert.equal(exhausted, null);
-});
 
 test('upsertContinueWatching ignores <5s initial loads, saves real progress, and removes on completion', () => {
   // Below 5s should not create a fake entry

@@ -1,3 +1,4 @@
+import { FRANCHISE_AVATAR_GROUPS } from '../src/data/profileAvatars';
 import { isValidCharacterAvatarUrl } from '../src/utils/accessControl';
 
 export interface CharacterAvatarItem {
@@ -189,140 +190,17 @@ export async function fetchFandomCharacterAvatars(
 }
 
 export async function getPresetCharacterAvatarGroups(): Promise<CharacterAvatarGroup[]> {
-  const [
-    hotdGroup,
-    gotCastGroup,
-    gotExtra,
-    tlouAvatars,
-    duneAvatars,
-    stCastGroup,
-    stExtra,
-    peakyGroup,
-    sopranosGroup,
-    hpAvatars,
-  ] = await Promise.all([
-    fetchTvMazeCharacterGroup(44778, 'House of the Dragon', 10),
-    fetchTvMazeCharacterGroup(82, 'Game of Thrones', 10),
-    fetchFandomCharacterAvatars(
-      'gameofthrones.fandom.com',
-      [{ pageTitle: 'Night_King', displayName: 'Night King' }],
-      'got-extra'
-    ),
-    fetchFandomCharacterAvatars(
-      'thelastofus.fandom.com',
-      [
-        { pageTitle: 'Ellie Williams (HBO series)', displayName: 'Ellie Williams' },
-        { pageTitle: 'Joel Miller (HBO series)', displayName: 'Joel Miller' },
-        { pageTitle: 'Tommy Miller (HBO series)', displayName: 'Tommy Miller' },
-        { pageTitle: 'Dina (HBO series)', displayName: 'Dina' },
-        { pageTitle: 'Abby Anderson (HBO series)', displayName: 'Abby Anderson' },
-        { pageTitle: 'Tess (HBO series)', displayName: 'Tess' },
-        { pageTitle: 'Marlene (HBO series)', displayName: 'Marlene' },
-        { pageTitle: 'Bill (HBO series)', displayName: 'Bill' },
-        { pageTitle: 'Sarah Miller (HBO series)', displayName: 'Sarah Miller' },
-        { pageTitle: 'Infected (HBO series)', displayName: 'Infected' },
-      ],
-      'tlou-hbo'
-    ),
-    fetchFandomCharacterAvatars(
-      'dune.fandom.com',
-      [
-        { pageTitle: 'Paul Atreides/2021 film', displayName: 'Paul Atreides' },
-        { pageTitle: 'Chani Kynes/2021 film', displayName: 'Chani' },
-        { pageTitle: 'Jessica Atreides/2021 film', displayName: 'Lady Jessica' },
-        { pageTitle: 'Feyd-Rautha Harkonnen/2021 film', displayName: 'Feyd-Rautha' },
-        { pageTitle: 'Vladimir Harkonnen/2021 film', displayName: 'Barão Harkonnen' },
-        { pageTitle: 'Duncan Idaho/2021 film', displayName: 'Duncan Idaho' },
-        { pageTitle: 'Gurney Halleck/2021 film', displayName: 'Gurney Halleck' },
-        { pageTitle: 'Stilgar/2021 film', displayName: 'Stilgar' },
-        { pageTitle: 'Gaius Helen Mohiam/2021 film', displayName: 'Gaius Helen Mohiam' },
-      ],
-      'dune-film'
-    ),
-    fetchTvMazeCharacterGroup(2993, 'Stranger Things', 19),
-    fetchFandomCharacterAvatars(
-      'strangerthings.fandom.com',
-      [{ pageTitle: 'The_Demogorgon', displayName: 'Demogorgon' }],
-      'st-extra'
-    ),
-    fetchTvMazeCharacterGroup(269, 'Peaky Blinders', 8),
-    fetchTvMazeCharacterGroup(527, 'The Sopranos', 8),
-    fetchFandomCharacterAvatars(
-      'harrypotter.fandom.com',
-      [
-        { pageTitle: 'Harry_Potter', displayName: 'Harry Potter' },
-        { pageTitle: 'Hermione_Granger', displayName: 'Hermione Granger' },
-        { pageTitle: 'Ronald_Weasley', displayName: 'Ron Weasley' },
-        { pageTitle: 'Tom_Riddle', displayName: 'Lord Voldemort' },
-        { pageTitle: 'Severus_Snape', displayName: 'Severus Snape' },
-        { pageTitle: 'Minerva_McGonagall', displayName: 'Minerva McGonagall' },
-        { pageTitle: 'Luna_Lovegood', displayName: 'Luna Lovegood' },
-        { pageTitle: 'Rubeus_Hagrid', displayName: 'Hagrid' },
-        { pageTitle: 'Dementor', displayName: 'Dementador' },
-        { pageTitle: 'Albus_Dumbledore', displayName: 'Albus Dumbledore' },
-        { pageTitle: 'Draco_Malfoy', displayName: 'Draco Malfoy' },
-        { pageTitle: 'Sorting_Hat', displayName: 'Chapéu Seletor', fit: 'contain' },
-        { pageTitle: 'Gryffindor', displayName: 'Grifinória', fit: 'contain' },
-        { pageTitle: 'Slytherin', displayName: 'Sonserina', fit: 'contain' },
-        { pageTitle: 'Ravenclaw', displayName: 'Corvinal', fit: 'contain' },
-        { pageTitle: 'Hufflepuff', displayName: 'Lufa-Lufa', fit: 'contain' },
-        { pageTitle: 'Fawkes', displayName: 'Fawkes' },
-        { pageTitle: 'Hedwig', displayName: 'Edwiges', fit: 'contain' },
-      ],
-      'harry-potter'
-    ),
-  ]);
-
-  const groups: CharacterAvatarGroup[] = [];
-
-  if (hotdGroup) groups.push(hotdGroup);
-
-  if (gotCastGroup) {
-    const mergedGot = [...gotCastGroup.avatars.slice(0, 6), ...gotExtra, ...gotCastGroup.avatars.slice(6, 9)];
-    groups.push({
-      id: 'got',
-      title: 'Game of Thrones',
-      avatars: mergedGot,
-    });
-  }
-
-  if (tlouAvatars.length > 0) {
-    groups.push({
-      id: 'the-last-of-us',
-      title: 'The Last of Us',
-      avatars: tlouAvatars,
-    });
-  }
-
-  if (duneAvatars.length > 0) {
-    groups.push({
-      id: 'dune',
-      title: 'Dune',
-      avatars: duneAvatars,
-    });
-  }
-
-  if (stCastGroup) {
-    const mergedSt = [...stCastGroup.avatars.slice(0, 12), ...stExtra, ...stCastGroup.avatars.slice(12)];
-    groups.push({
-      id: 'stranger-things',
-      title: 'Stranger Things',
-      avatars: mergedSt.slice(0, 20),
-    });
-  }
-
-  if (peakyGroup) groups.push(peakyGroup);
-  if (sopranosGroup) groups.push(sopranosGroup);
-
-  if (hpAvatars.length > 0) {
-    groups.push({
-      id: 'harry-potter',
-      title: 'Harry Potter',
-      avatars: hpAvatars,
-    });
-  }
-
-  return groups;
+  return FRANCHISE_AVATAR_GROUPS.map((group) => ({
+    id: group.id,
+    title: group.title,
+    avatars: group.avatars.map((avatar) => ({
+      id: avatar.id,
+      label: avatar.label,
+      character: avatar.label,
+      imageUrl: avatar.imageSrc,
+      fit: avatar.fit ?? 'cover',
+    })),
+  }));
 }
 
 const FRANCHISE_FANDOM_PACKS: {

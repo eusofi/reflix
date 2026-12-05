@@ -57,7 +57,6 @@ import type {
   ContinueWatchingItem,
   MediaItem,
   NavSection,
-  PreferredPlayerSource,
   StreamingPlatformSlug,
   StremioAddon,
   UserProfile,
@@ -83,9 +82,8 @@ import {
 import { filterMediaCatalog, getMediaKey } from './utils/media';
 import { getPlatformBySlug } from './utils/platforms';
 import {
+  ensureDefaultMemberAddons,
   loadInstalledAddons,
-  loadPreferredSource,
-  savePreferredSource,
 } from './utils/stremio';
 import {
   createEmptyTasteProfile,
@@ -192,9 +190,6 @@ export default function App() {
   const [infoModalItem, setInfoModalItem] = useState<MediaItem | null>(null);
   const [installedAddons, setInstalledAddons] = useState<StremioAddon[]>(
     loadInstalledAddons
-  );
-  const [preferredSource, setPreferredSource] = useState<PreferredPlayerSource>(
-    loadPreferredSource
   );
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
@@ -519,7 +514,8 @@ export default function App() {
   useEffect(() => {
     if (!firebaseUser || accessStatus !== 'authorized') return;
     const addonsKey = getScopedStorageKey('addons', firebaseUser.uid);
-    setInstalledAddons(loadScopedJson(addonsKey, loadInstalledAddons()));
+    const loaded = loadScopedJson(addonsKey, loadInstalledAddons());
+    setInstalledAddons(ensureDefaultMemberAddons(loaded));
   }, [firebaseUser, accessStatus]);
 
   useEffect(() => {
@@ -527,7 +523,7 @@ export default function App() {
     try {
       localStorage.setItem(
         getScopedStorageKey('addons', firebaseUser.uid),
-        JSON.stringify(installedAddons)
+        JSON.stringify(ensureDefaultMemberAddons(installedAddons))
       );
     } catch {
       // Ignore storage errors
@@ -612,10 +608,6 @@ export default function App() {
       getScopedStorageKey('taste-profile', firebaseUser.uid, activeProfile.id)
     );
   }, [tasteProfile, firebaseUser, activeProfile]);
-
-  useEffect(() => {
-    savePreferredSource(preferredSource);
-  }, [preferredSource]);
 
   // Escape exits watch view
   useEffect(() => {
@@ -1256,8 +1248,6 @@ export default function App() {
           onInstallAddon={handleInstallAddon}
           onToggleAddon={handleToggleAddon}
           onRemoveAddon={handleRemoveAddon}
-          preferredSource={preferredSource}
-          onChangePreferredSource={setPreferredSource}
           isDark={isDark}
           onToggleTheme={() => setIsDark((prev) => !prev)}
           tasteProfile={tasteProfile}
@@ -1336,17 +1326,18 @@ export default function App() {
                 <WatchView
                   item={activePlayback.item}
                   isSaved={watchlistKeys.has(getMediaKey(activePlayback.item))}
+                  watchlistKeys={watchlistKeys}
                   initialSeason={activePlayback.season}
                   initialEpisode={activePlayback.episode}
                   initialResumeTime={activePlayback.resumeTime}
                   addons={installedAddons}
-                  preferredSource={preferredSource}
                   autoplayNextEpisode={activeProfileSettings.autoplayNextEpisode}
                   autoSkipIntro={activeProfileSettings.autoSkipIntro}
                   subtitleLanguage={activeProfileSettings.subtitleLanguage}
                   dataUsage={activeProfileSettings.dataUsage}
                   getIdToken={() => firebaseUser.getIdToken()}
                   onOpenSettings={() => openSettingsModal('addons')}
+                  onSelectMedia={handleOpenMedia}
                   onProgressUpdate={handleProgressUpdate}
                   onPlaybackEnded={handlePlaybackEnded}
                   onToggleWatchlist={toggleWatchlist}
@@ -1548,8 +1539,6 @@ export default function App() {
           onInstallAddon={handleInstallAddon}
           onToggleAddon={handleToggleAddon}
           onRemoveAddon={handleRemoveAddon}
-          preferredSource={preferredSource}
-          onChangePreferredSource={setPreferredSource}
           isDark={isDark}
           onToggleTheme={() => setIsDark((prev) => !prev)}
           tasteProfile={tasteProfile}

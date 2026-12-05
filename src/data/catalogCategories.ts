@@ -7,6 +7,8 @@ export interface CatalogCategoryConfig {
   tvGenreExpr: string;
   seedGenreIds: number[];
   supportedScopes: ('all' | 'movie' | 'tv')[];
+  tmdbSort?: string;
+  tmdbExtraParams?: Record<string, string | number>;
 }
 
 export interface CategoryShelfData {
@@ -31,6 +33,16 @@ export const PORTUGUESE_CATEGORY_SHELVES: CatalogCategoryConfig[] = [
     tvGenreExpr: '10765',
     seedGenreIds: [878, 14, 10765],
     supportedScopes: ['all', 'movie', 'tv'],
+  },
+  {
+    id: 'lancamentos-recentes',
+    title: 'Lançamentos e Novidades',
+    movieGenreExpr: '28|12|878|35|18|27',
+    tvGenreExpr: '10759|10765|18|35|9648',
+    seedGenreIds: [28, 878, 35, 27, 16],
+    supportedScopes: ['all', 'movie', 'tv'],
+    tmdbSort: 'primary_release_date.desc',
+    tmdbExtraParams: { 'vote_count.gte': 180 },
   },
   {
     id: 'romance',
@@ -73,6 +85,16 @@ export const PORTUGUESE_CATEGORY_SHELVES: CatalogCategoryConfig[] = [
     supportedScopes: ['all', 'movie', 'tv'],
   },
   {
+    id: 'aclamados-critica',
+    title: 'Aclamados pela Crítica',
+    movieGenreExpr: '18|80|878|53',
+    tvGenreExpr: '18|80|10765',
+    seedGenreIds: [18, 80, 878],
+    supportedScopes: ['all', 'movie', 'tv'],
+    tmdbSort: 'vote_average.desc',
+    tmdbExtraParams: { 'vote_count.gte': 1500 },
+  },
+  {
     id: 'terror-misterio',
     title: 'Terror e Mistério',
     movieGenreExpr: '27|9648',
@@ -81,11 +103,37 @@ export const PORTUGUESE_CATEGORY_SHELVES: CatalogCategoryConfig[] = [
     supportedScopes: ['all', 'movie', 'tv'],
   },
   {
+    id: 'maratonas-viciantes',
+    title: 'Maratonas Viciantes',
+    movieGenreExpr: '53|80|12',
+    tvGenreExpr: '18|80|10765|9648',
+    seedGenreIds: [18, 80, 10765, 9648],
+    supportedScopes: ['all', 'movie', 'tv'],
+  },
+  {
+    id: 'misterio-investigacao',
+    title: 'Mistério e Investigação',
+    movieGenreExpr: '9648|53',
+    tvGenreExpr: '9648|80',
+    seedGenreIds: [9648, 53, 80],
+    supportedScopes: ['all', 'movie', 'tv'],
+  },
+  {
     id: 'familia',
     title: 'Família',
     movieGenreExpr: '10751',
     tvGenreExpr: '10751',
-    seedGenreIds: [10751],
+    seedGenreIds: [10751, 16],
     supportedScopes: ['all', 'movie', 'tv'],
+  },
+  {
+    id: 'classicos-imperdiveis',
+    title: 'Clássicos Imperdíveis',
+    movieGenreExpr: '18|80|12|878',
+    tvGenreExpr: '18|80|10759',
+    seedGenreIds: [18, 80, 12],
+    supportedScopes: ['all', 'movie', 'tv'],
+    tmdbSort: 'vote_count.desc',
+    tmdbExtraParams: { 'vote_count.gte': 3000 },
   },
 ];

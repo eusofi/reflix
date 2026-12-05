@@ -9,6 +9,92 @@ import type {
 export const STREMIO_ADDONS_STORAGE_KEY = 'reflix:stremio-addons:v1';
 export const PREFERRED_SOURCE_STORAGE_KEY = 'reflix:preferred-source:v1';
 
+export const DEFAULT_FENIXFLIX_MANIFEST_URL =
+  'https://fenixflix.fenixhub.online/qualities=4k,1080p,720p,sd%7Caudio=dublado,legendado%7Ccatalogs=populares_movie,populares_series,recentes_movie,sazonal_movie,recentes_series,episodios_novos%7Cfallback=1/manifest.json';
+
+export const DEFAULT_FENIXFLIX_ADDON: StremioAddon = {
+  id: 'com.fenixflix',
+  name: 'FenixFlix',
+  version: '1.3.2',
+  description:
+    'Addon padrão do REFLIX com filmes, séries e animes em 4K, 1080p, 720p e SD (Dublado e Legendado).',
+  logo: 'https://files.catbox.moe/mtoh35.png',
+  manifestUrl: DEFAULT_FENIXFLIX_MANIFEST_URL,
+  baseUrl: getAddonBaseUrl(DEFAULT_FENIXFLIX_MANIFEST_URL),
+  resources: ['stream', 'catalog', 'meta'],
+  types: ['movie', 'series', 'anime'],
+  idPrefixes: [
+    'tt',
+    'tmdb',
+    'dramabox',
+    'kitsu',
+    'mal',
+    'anilist',
+    'anidb',
+    'zeusanime2',
+    'zeusanimev2',
+    'zeusanime',
+  ],
+  catalogs: [
+    { type: 'movie', id: 'populares_movie', name: 'Populares' },
+    { type: 'series', id: 'populares_series', name: 'Populares' },
+    { type: 'movie', id: 'recentes_movie', name: 'Recentes' },
+    { type: 'movie', id: 'sazonal_movie', name: 'Lançamentos do Ano' },
+    { type: 'series', id: 'recentes_series', name: 'Recentes' },
+    { type: 'series', id: 'episodios_novos', name: 'Episódios Novos' },
+  ],
+  enabled: true,
+  installedAt: 0,
+};
+
+export function ensureDefaultMemberAddons(
+  addons: readonly StremioAddon[]
+): StremioAddon[] {
+  const valid = addons.filter(
+    (item): item is StremioAddon =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      typeof item.id === 'string' &&
+      typeof item.baseUrl === 'string'
+  );
+
+  const existingIndex = valid.findIndex(
+    (item) =>
+      item.id === DEFAULT_FENIXFLIX_ADDON.id ||
+      item.manifestUrl === DEFAULT_FENIXFLIX_MANIFEST_URL
+  );
+
+  if (existingIndex === -1) {
+    return [
+      {
+        ...DEFAULT_FENIXFLIX_ADDON,
+        installedAt: Date.now(),
+      },
+      ...valid,
+    ];
+  }
+
+  const existing = valid[existingIndex];
+  const mergedDefault: StremioAddon = {
+    ...DEFAULT_FENIXFLIX_ADDON,
+    ...existing,
+    logo: existing.logo ?? DEFAULT_FENIXFLIX_ADDON.logo,
+    idPrefixes:
+      Array.isArray(existing.idPrefixes) && existing.idPrefixes.length > 0
+        ? existing.idPrefixes
+        : DEFAULT_FENIXFLIX_ADDON.idPrefixes,
+    resources:
+      Array.isArray(existing.resources) && existing.resources.length > 0
+        ? existing.resources
+        : DEFAULT_FENIXFLIX_ADDON.resources,
+    enabled: typeof existing.enabled === 'boolean' ? existing.enabled : true,
+  };
+
+  const next = [...valid];
+  next[existingIndex] = mergedDefault;
+  return next;
+}
+
 const BLOCKED_HOST_PATTERNS = [
   /^localhost$/i,
   /^127\./,
@@ -427,42 +513,33 @@ export function pickPreferredPlayableStream(
 export function loadInstalledAddons(): StremioAddon[] {
   try {
     const raw = localStorage.getItem(STREMIO_ADDONS_STORAGE_KEY);
-    if (!raw) return [];
+    if (!raw) return ensureDefaultMemberAddons([]);
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is StremioAddon =>
-        Boolean(item) &&
-        typeof item === 'object' &&
-        typeof (item as StremioAddon).id === 'string' &&
-        typeof (item as StremioAddon).baseUrl === 'string'
-    );
+    if (!Array.isArray(parsed)) return ensureDefaultMemberAddons([]);
+    return ensureDefaultMemberAddons(parsed as StremioAddon[]);
   } catch {
-    return [];
+    return ensureDefaultMemberAddons([]);
   }
 }
 
 export function saveInstalledAddons(addons: StremioAddon[]): void {
   try {
-    localStorage.setItem(STREMIO_ADDONS_STORAGE_KEY, JSON.stringify(addons));
+    localStorage.setItem(
+      STREMIO_ADDONS_STORAGE_KEY,
+      JSON.stringify(ensureDefaultMemberAddons(addons))
+    );
   } catch {
     // Ignore quota/storage errors
   }
 }
 
 export function loadPreferredSource(): PreferredPlayerSource {
-  try {
-    const saved = localStorage.getItem(PREFERRED_SOURCE_STORAGE_KEY);
-    if (saved === 'stremio') return 'stremio';
-  } catch {
-    // Ignore storage errors
-  }
-  return 'vidrift';
+  return 'stremio';
 }
 
-export function savePreferredSource(source: PreferredPlayerSource): void {
+export function savePreferredSource(_source: PreferredPlayerSource): void {
   try {
-    localStorage.setItem(PREFERRED_SOURCE_STORAGE_KEY, source);
+    localStorage.setItem(PREFERRED_SOURCE_STORAGE_KEY, 'stremio');
   } catch {
     // Ignore storage errors
   }

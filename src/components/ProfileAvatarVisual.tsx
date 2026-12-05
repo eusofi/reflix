@@ -46,83 +46,17 @@ export function ProfileAvatarVisual({
           onError={() => setCustomFailed(true)}
           className="pointer-events-none h-full w-full select-none object-cover object-top"
         />
-      ) : option.imageSrc ? (
+      ) : (
         <img
           src={option.imageSrc}
           alt={name ? `Avatar de ${name}` : option.label}
           draggable={false}
-          className="pointer-events-none h-full w-full select-none object-cover"
+          className={
+            option.fit === 'contain'
+              ? 'pointer-events-none h-full w-full select-none object-contain object-center p-2'
+              : 'pointer-events-none h-full w-full select-none object-cover object-top'
+          }
         />
-      ) : (
-        <svg
-          viewBox="0 0 120 120"
-          aria-label={name ? `Avatar de ${name}` : option.label}
-          className="pointer-events-none h-full w-full"
-        >
-          <defs>
-            <radialGradient id={`shine-${option.id}`} cx="30%" cy="25%" r="75%">
-              <stop offset="0%" stopColor="rgba(255,255,255,0.28)" />
-              <stop offset="65%" stopColor="rgba(255,255,255,0)" />
-            </radialGradient>
-          </defs>
-          <rect width="120" height="120" fill={`url(#shine-${option.id})`} />
-          {option.faceMood === 'wink' ? (
-            <>
-              <rect x="30" y="38" width="14" height="16" rx="7" fill="#ffffff" />
-              <path
-                d="M72 47 C76 41, 86 41, 90 47"
-                stroke="#ffffff"
-                strokeWidth="6"
-                strokeLinecap="round"
-                fill="none"
-              />
-              <path
-                d="M38 72 Q62 88 86 68"
-                stroke="#ffffff"
-                strokeWidth="6.5"
-                strokeLinecap="round"
-                fill="none"
-              />
-            </>
-          ) : option.faceMood === 'cool' ? (
-            <>
-              <rect x="24" y="38" width="28" height="18" rx="6" fill="#ffffff" />
-              <rect x="68" y="38" width="28" height="18" rx="6" fill="#ffffff" />
-              <rect x="50" y="44" width="20" height="5" rx="2.5" fill="#ffffff" />
-              <path
-                d="M42 74 Q62 84 82 71"
-                stroke="#ffffff"
-                strokeWidth="6"
-                strokeLinecap="round"
-                fill="none"
-              />
-            </>
-          ) : option.faceMood === 'star' ? (
-            <>
-              <circle cx="38" cy="46" r="8" fill="#ffffff" />
-              <circle cx="82" cy="46" r="8" fill="#ffffff" />
-              <path
-                d="M36 70 Q60 90 84 70"
-                stroke="#ffffff"
-                strokeWidth="6.5"
-                strokeLinecap="round"
-                fill="none"
-              />
-            </>
-          ) : (
-            <>
-              <rect x="31" y="38" width="14" height="16" rx="7" fill="#ffffff" />
-              <rect x="75" y="38" width="14" height="16" rx="7" fill="#ffffff" />
-              <path
-                d="M36 69 Q60 90 84 69"
-                stroke="#ffffff"
-                strokeWidth="6.5"
-                strokeLinecap="round"
-                fill="none"
-              />
-            </>
-          )}
-        </svg>
       )}
 
       {isKids && (

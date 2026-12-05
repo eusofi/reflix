@@ -1,10 +1,13 @@
 import 'dotenv/config';
 import express from 'express';
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
+import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
@@ -146,6 +149,10 @@ interface TmdbRawItem {
   backdrop_path?: string | null;
   release_date?: string;
   first_air_date?: string;
+  status?: string;
+  original_language?: string;
+  production_companies?: { name: string }[];
+  networks?: { name: string }[];
   vote_average?: number;
   genre_ids?: number[];
   genres?: { id: number; name: string }[];
@@ -153,7 +160,12 @@ interface TmdbRawItem {
   tagline?: string;
   seasons?: { season_number: number; name: string; episode_count: number }[];
   credits?: {
-    cast?: { id: number; name: string; character?: string }[];
+    cast?: {
+      id: number;
+      name: string;
+      character?: string;
+      profile_path?: string | null;
+    }[];
     crew?: { name: string; job?: string }[];
   };
   created_by?: { name: string }[];
@@ -162,6 +174,12 @@ interface TmdbRawItem {
   };
   external_ids?: {
     imdb_id?: string | null;
+  };
+  recommendations?: {
+    results?: TmdbRawItem[];
+  };
+  similar?: {
+    results?: TmdbRawItem[];
   };
 }
 
@@ -344,16 +362,26 @@ function mapTmdbItem(
     }));
 
   const cast: CastMember[] | undefined = raw.credits?.cast
-    ?.slice(0, 6)
+    ?.slice(0, 12)
     .map((c) => ({
       id: c.id,
       name: c.name,
       character: c.character || '',
+      profileUrl: c.profile_path
+        ? `https://image.tmdb.org/t/p/w185${c.profile_path}`
+        : null,
     }));
 
   const director =
     raw.credits?.crew?.find((c) => c.job === 'Director')?.name ||
     raw.created_by?.map((c) => c.name).join(', ');
+
+  const studios = Array.from(
+    new Set([
+      ...(raw.production_companies?.map((p) => p.name).filter(Boolean) ?? []),
+      ...(raw.networks?.map((n) => n.name).filter(Boolean) ?? []),
+    ])
+  ).slice(0, 4);
 
   const shortLang = normalizeLanguageCode(language).split('-')[0];
   const logoUrl = raw.images?.logos
@@ -373,6 +401,12 @@ function mapTmdbItem(
       : null,
     logoUrl,
     releaseYear,
+    releaseDate: dateStr || undefined,
+    status: raw.status || undefined,
+    originalLanguage: raw.original_language
+      ? raw.original_language.toUpperCase()
+      : undefined,
+    studios: studios.length > 0 ? studios : undefined,
     voteAverage: raw.vote_average ?? 0,
     genreIds,
     genres,
@@ -509,12 +543,19 @@ async function startServer() {
         const rawShelves: CategoryShelfData[] = await Promise.all(
           configs.map(async (cat, idx) => {
             const seedMatch = seedShelves[idx]?.items ?? [];
+            const movieSort = cat.tmdbSort || 'popularity.desc';
+            const tvSort =
+              cat.tmdbSort === 'primary_release_date.desc'
+                ? 'first_air_date.desc'
+                : cat.tmdbSort || 'popularity.desc';
+            const extra = cat.tmdbExtraParams ?? {};
 
             if (scope === 'movie') {
               const mapped = await fetchDiscoverCandidates('movie', {
                 with_genres: cat.movieGenreExpr,
                 'vote_count.gte': 120,
-                sort_by: 'popularity.desc',
+                sort_by: movieSort,
+                ...extra,
               });
               return {
                 id: cat.id,
@@ -528,7 +569,8 @@ async function startServer() {
                 with_genres: cat.tvGenreExpr,
                 without_genres: '10763,10764,10767',
                 'vote_count.gte': 100,
-                sort_by: 'popularity.desc',
+                sort_by: tvSort,
+                ...extra,
               });
               return {
                 id: cat.id,
@@ -541,17 +583,19 @@ async function startServer() {
               fetchDiscoverCandidates('movie', {
                 with_genres: cat.movieGenreExpr,
                 'vote_count.gte': 120,
-                sort_by: 'popularity.desc',
+                sort_by: movieSort,
+                ...extra,
               }),
               fetchDiscoverCandidates('tv', {
                 with_genres: cat.tvGenreExpr,
                 without_genres: '10763,10764,10767',
                 'vote_count.gte': 100,
-                sort_by: 'popularity.desc',
+                sort_by: tvSort,
+                ...extra,
               }),
             ]);
 
-            const merged = interleaveMediaLists(movies, tv, 36);
+            const merged = interleaveMediaLists(movies, tv, 40);
             return {
               id: cat.id,
               title: cat.title,
@@ -560,7 +604,7 @@ async function startServer() {
           })
         );
 
-        const nonEmpty = deduplicateCategoryShelves(rawShelves, 14, 6);
+        const nonEmpty = deduplicateCategoryShelves(rawShelves, 16, 8);
         if (nonEmpty.length > 0) {
           categoriesCache.set(cacheKey, {
             expiresAt: Date.now() + 10 * 60 * 1000,
@@ -610,6 +654,10 @@ async function startServer() {
         .slice(0, 30)
     );
 
+    const requestedLimit = Math.min(
+      24,
+      Math.max(8, Number(req.query.limit || 24) || 24)
+    );
     const genresKey = genreList.join('|');
     const cacheKey = `${scope}:${lang}:${genresKey || 'trending'}`;
     const cached = recommendationsCache.get(cacheKey);
@@ -617,7 +665,7 @@ async function startServer() {
     if (cached && cached.expiresAt > Date.now()) {
       const filtered = cached.items
         .filter((item) => !excludeKeys.has(getMediaKey(item)))
-        .slice(0, 12);
+        .slice(0, requestedLimit);
       if (filtered.length > 0) {
         return res.json({
           scope,
@@ -641,32 +689,57 @@ async function startServer() {
           const primaryTvGenre = String(mapTvGenre(genreList[0]));
 
           if (scope === 'movie') {
-            const data = await fetchTmdb<TmdbListResponse>(
-              '/discover/movie',
-              {
-                with_genres: primaryMovieGenre,
-                'vote_count.gte': 150,
-                sort_by: 'popularity.desc',
-                page: 1,
-              },
-              lang
-            );
-            candidates = data.results
+            const [p1, p2] = await Promise.all([
+              fetchTmdb<TmdbListResponse>(
+                '/discover/movie',
+                {
+                  with_genres: primaryMovieGenre,
+                  'vote_count.gte': 150,
+                  sort_by: 'popularity.desc',
+                  page: 1,
+                },
+                lang
+              ).catch(() => ({ results: [] })),
+              fetchTmdb<TmdbListResponse>(
+                '/discover/movie',
+                {
+                  with_genres: primaryMovieGenre,
+                  'vote_count.gte': 150,
+                  sort_by: 'popularity.desc',
+                  page: 2,
+                },
+                lang
+              ).catch(() => ({ results: [] })),
+            ]);
+            candidates = [...p1.results, ...p2.results]
               .filter((r) => Boolean(r?.id && (r.backdrop_path || r.poster_path)))
               .map((r) => mapTmdbItem(r, 'movie', lang));
           } else if (scope === 'tv') {
-            const data = await fetchTmdb<TmdbListResponse>(
-              '/discover/tv',
-              {
-                with_genres: primaryTvGenre,
-                without_genres: '10763,10764,10767',
-                'vote_count.gte': 100,
-                sort_by: 'popularity.desc',
-                page: 1,
-              },
-              lang
-            );
-            candidates = data.results
+            const [p1, p2] = await Promise.all([
+              fetchTmdb<TmdbListResponse>(
+                '/discover/tv',
+                {
+                  with_genres: primaryTvGenre,
+                  without_genres: '10763,10764,10767',
+                  'vote_count.gte': 100,
+                  sort_by: 'popularity.desc',
+                  page: 1,
+                },
+                lang
+              ).catch(() => ({ results: [] })),
+              fetchTmdb<TmdbListResponse>(
+                '/discover/tv',
+                {
+                  with_genres: primaryTvGenre,
+                  without_genres: '10763,10764,10767',
+                  'vote_count.gte': 100,
+                  sort_by: 'popularity.desc',
+                  page: 2,
+                },
+                lang
+              ).catch(() => ({ results: [] })),
+            ]);
+            candidates = [...p1.results, ...p2.results]
               .filter((r) => Boolean(r?.id && (r.backdrop_path || r.poster_path)))
               .map((r) => mapTmdbItem(r, 'tv', lang));
           } else {
@@ -699,7 +772,7 @@ async function startServer() {
             const tvs = tRes.results
               .filter((r) => Boolean(r?.id && (r.backdrop_path || r.poster_path)))
               .map((r) => mapTmdbItem(r, 'tv', lang));
-            candidates = interleaveMediaLists(movies, tvs, 20);
+            candidates = interleaveMediaLists(movies, tvs, 32);
           }
         } else {
           const endpoint =
@@ -708,10 +781,17 @@ async function startServer() {
               : scope === 'tv'
                 ? '/trending/tv/week'
                 : '/trending/all/week';
-          const data = await fetchTmdb<TmdbListResponse>(endpoint, { page: 1 }, lang);
+          const [p1, p2] = await Promise.all([
+            fetchTmdb<TmdbListResponse>(endpoint, { page: 1 }, lang).catch(() => ({
+              results: [],
+            })),
+            fetchTmdb<TmdbListResponse>(endpoint, { page: 2 }, lang).catch(() => ({
+              results: [],
+            })),
+          ]);
           const fallbackType: MediaType | undefined =
             scope === 'movie' ? 'movie' : scope === 'tv' ? 'tv' : undefined;
-          candidates = data.results
+          candidates = [...p1.results, ...p2.results]
             .filter(
               (r) =>
                 Boolean(r?.id && (r.backdrop_path || r.poster_path)) &&
@@ -719,7 +799,7 @@ async function startServer() {
                   r.media_type === 'tv' ||
                   fallbackType !== undefined)
             )
-            .slice(0, 18)
+            .slice(0, 32)
             .map((r) => mapTmdbItem(r, fallbackType, lang));
         }
 
@@ -734,7 +814,7 @@ async function startServer() {
             scope,
             items: enriched
               .filter((item) => !excludeKeys.has(getMediaKey(item)))
-              .slice(0, 12),
+              .slice(0, requestedLimit),
             source: 'tmdb',
           });
         }
@@ -752,7 +832,7 @@ async function startServer() {
       CURATED_CATALOG,
       seedProfile,
       scope,
-      10
+      requestedLimit
     );
     return res.json({
       scope,
@@ -1197,26 +1277,66 @@ async function startServer() {
     if (hasTmdbConfig()) {
       try {
         const shortLang = lang.split('-')[0];
-        const raw = await fetchTmdb<TmdbRawItem>(
-          `/${type}/${id}`,
-          {
-            append_to_response: 'credits,images,external_ids,videos',
-            include_image_language: `${shortLang},pt,en,null`,
-          },
-          lang
-        );
+        const [raw, trendingRes] = await Promise.all([
+          fetchTmdb<TmdbRawItem>(
+            `/${type}/${id}`,
+            {
+              append_to_response:
+                'credits,images,external_ids,videos,recommendations,similar',
+              include_image_language: `${shortLang},pt,en,null`,
+            },
+            lang
+          ),
+          fetchTmdb<{ results?: TmdbRawItem[] }>(
+            '/trending/all/week',
+            { page: 1 },
+            lang
+          ).catch(() => ({ results: [] })),
+        ]);
         const mapped = mapTmdbItem(raw, type, lang);
-        const rawVideos = (raw as TmdbRawItem & { videos?: { results?: TmdbVideoCandidate[] } }).videos?.results;
+        const rawVideos = (
+          raw as TmdbRawItem & { videos?: { results?: TmdbVideoCandidate[] } }
+        ).videos?.results;
         const trailerYoutubeKey =
           pickBestTmdbTrailer(rawVideos, shortLang) ??
           CURATED_TRAILER_KEYS[`${type}:${id}`] ??
           null;
+
+        const recCandidates = [
+          ...(raw.recommendations?.results ?? []),
+          ...(raw.similar?.results ?? []),
+        ]
+          .filter((r) => Boolean(r?.id && (r.poster_path || r.backdrop_path)))
+          .map((r) => mapTmdbItem(r, type, lang));
+
+        const seenRecs = new Set<string>([`${type}:${id}`]);
+        const youMightAlsoLike: MediaItem[] = [];
+        for (const rec of recCandidates) {
+          const key = getMediaKey(rec);
+          if (!seenRecs.has(key)) {
+            seenRecs.add(key);
+            youMightAlsoLike.push(rec);
+            if (youMightAlsoLike.length >= 12) break;
+          }
+        }
+
+        const trendingNow: MediaItem[] = (trendingRes.results ?? [])
+          .filter(
+            (r) =>
+              Boolean(r?.id && (r.poster_path || r.backdrop_path)) &&
+              (r.media_type === 'movie' || r.media_type === 'tv')
+          )
+          .slice(0, 12)
+          .map((r) => mapTmdbItem(r, undefined, lang));
+
         return res.json({
           item: {
             ...mapped,
             awards: resolveMediaAwards(mapped),
             trailerYoutubeKey,
           },
+          youMightAlsoLike,
+          trendingNow,
           source: 'tmdb',
         });
       } catch {
@@ -1231,12 +1351,28 @@ async function startServer() {
       return res.status(404).json({ error: 'Título não encontrado' });
     }
 
+    const curatedOthers = CURATED_CATALOG.filter(
+      (entry) => !(entry.id === id && entry.mediaType === type)
+    );
+    const sameTypeOrGenre = curatedOthers.filter(
+      (entry) =>
+        entry.mediaType === found.mediaType ||
+        entry.genreIds.some((gid) => found.genreIds.includes(gid))
+    );
+    const youMightAlsoLike = [
+      ...sameTypeOrGenre,
+      ...curatedOthers.filter((e) => !sameTypeOrGenre.includes(e)),
+    ].slice(0, 12);
+    const trendingNow = [...curatedOthers].reverse().slice(0, 12);
+
     return res.json({
       item: {
         ...found,
         awards: resolveMediaAwards(found),
         trailerYoutubeKey: CURATED_TRAILER_KEYS[`${type}:${id}`] ?? null,
       },
+      youMightAlsoLike,
+      trendingNow,
       source: 'curated',
     });
   });
@@ -2114,11 +2250,47 @@ async function startServer() {
   if (!isProd) {
     app.get('/api/dev/sample-video', async (_req, res) => {
       const samplePath = path.resolve(__dirname, '.playwright-cli/sample-4x3.mp4');
-      res.sendFile(samplePath, (err) => {
-        if (err && !res.headersSent) {
-          res.status(404).end();
-        }
-      });
+      if (fs.existsSync(samplePath)) {
+        res.sendFile(samplePath);
+        return;
+      }
+      const fallbackPath = path.join(os.tmpdir(), 'reflix-dev-sample.mp4');
+      if (!fs.existsSync(fallbackPath)) {
+        await new Promise<void>((resolve, reject) => {
+          execFile(
+            'ffmpeg',
+            [
+              '-y',
+              '-f',
+              'lavfi',
+              '-i',
+              'color=c=#0b0c11:s=640x360:d=3',
+              '-f',
+              'lavfi',
+              '-i',
+              'anullsrc=r=44100:cl=stereo',
+              '-t',
+              '3',
+              '-c:v',
+              'libx264',
+              '-pix_fmt',
+              'yuv420p',
+              '-c:a',
+              'aac',
+              '-movflags',
+              '+faststart',
+              fallbackPath,
+            ],
+            { timeout: 15_000 },
+            (err) => (err ? reject(err) : resolve())
+          );
+        }).catch(() => {});
+      }
+      if (fs.existsSync(fallbackPath)) {
+        res.sendFile(fallbackPath);
+        return;
+      }
+      res.status(404).end();
     });
 
     const vite = await createViteServer({
