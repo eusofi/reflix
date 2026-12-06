@@ -21,12 +21,12 @@ export function buildContinueCardCutoutPath(
   tabWidth: number,
   tabHeight: number,
   cardRadius = 8,
-  notchRadius = 10
+  notchRadius = 7
 ): ContinueCutoutGeometry {
   const safeW = Math.max(120, Math.round(width));
   const safeH = Math.max(80, Math.round(height));
-  const safeTabW = clamp(Math.round(tabWidth), 48, Math.round(safeW * 0.56));
-  const safeTabH = clamp(Math.round(tabHeight), 24, Math.round(safeH * 0.34));
+  const safeTabW = clamp(Math.round(tabWidth), 36, Math.round(safeW * 0.5));
+  const safeTabH = clamp(Math.round(tabHeight), 20, Math.round(safeH * 0.24));
   const outerR = clamp(cardRadius, 2, 16);
   const r = clamp(
     notchRadius,

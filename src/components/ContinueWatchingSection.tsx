@@ -71,12 +71,12 @@ function ContinueWatchingCard({
   const labelRef = useRef<HTMLSpanElement>(null);
 
   const [cardDims, setCardDims] = useState<{ w: number; h: number }>({
-    w: 376,
-    h: 258,
+    w: 252,
+    h: 142,
   });
-  const [tabDims, setTabDims] = useState<{ w: number; h: number }>({
-    w: 112,
-    h: 30,
+  const [textDims, setTextDims] = useState<{ w: number; h: number }>({
+    w: 72,
+    h: 14,
   });
 
   useLayoutEffect(() => {
@@ -96,7 +96,7 @@ function ContinueWatchingCard({
         );
       }
       if (labelRect.width > 0 && labelRect.height > 0) {
-        setTabDims((prev) =>
+        setTextDims((prev) =>
           Math.abs(prev.w - labelRect.width) < 1 &&
           Math.abs(prev.h - labelRect.height) < 1
             ? prev
@@ -119,22 +119,22 @@ function ContinueWatchingCard({
       buildContinueCardCutoutPath(
         cardDims.w,
         cardDims.h,
-        tabDims.w + 8,
-        Math.max(tabDims.h + 2, 28),
-        10,
-        10
+        textDims.w + 16,
+        Math.round(textDims.h + 10),
+        8,
+        7
       ),
-    [cardDims.w, cardDims.h, tabDims.w, tabDims.h]
+    [cardDims.w, cardDims.h, textDims.w, textDims.h]
   );
 
   return (
     <article
       data-testid={`continue-card-${key}`}
-      className="group relative w-[294px] shrink-0 snap-start sm:w-[376px] md:w-[412px] lg:w-[448px]"
+      className="group relative w-[252px] shrink-0 snap-start sm:w-[296px] md:w-[320px] lg:w-[340px]"
     >
       <div
         ref={cardRef}
-        className="relative aspect-[16/11] w-full drop-shadow-[0_12px_26px_rgba(0,0,0,0.22)] dark:drop-shadow-[0_14px_32px_rgba(0,0,0,0.48)]"
+        className="relative aspect-video w-full drop-shadow-[0_10px_22px_rgba(0,0,0,0.22)] dark:drop-shadow-[0_12px_28px_rgba(0,0,0,0.48)]"
       >
         <svg className="pointer-events-none absolute h-0 w-0" aria-hidden="true">
           <defs>
@@ -144,15 +144,22 @@ function ContinueWatchingCard({
           </defs>
         </svg>
 
-        {/* Top-left remaining-time label sitting cleanly inside the transparent corner cutout */}
-        <span
-          ref={labelRef}
-          data-testid={`continue-card-remaining-${key}`}
-          style={{ minHeight: `${cutoutGeom.safeTabH}px` }}
-          className="pointer-events-none absolute left-0 top-0 z-20 inline-flex select-none items-center whitespace-nowrap pl-0.5 pr-2.5 pt-0.5 pb-1 text-xs font-bold tracking-tight text-[#1d1d1f] tabular-nums dark:text-[#f2f3f5] sm:text-[13px]"
+        {/* Top-left remaining-time label sitting snugly inside the compact transparent corner cutout */}
+        <div
+          style={{
+            width: `${cutoutGeom.safeTabW}px`,
+            height: `${cutoutGeom.safeTabH}px`,
+          }}
+          className="pointer-events-none absolute left-0 top-0 z-20 flex select-none items-center justify-center px-1.5"
         >
-          {remainingLabel}
-        </span>
+          <span
+            ref={labelRef}
+            data-testid={`continue-card-remaining-${key}`}
+            className="whitespace-nowrap text-[11px] font-bold leading-none tracking-tight text-[#1d1d1f] tabular-nums dark:text-[#f2f3f5] sm:text-xs"
+          >
+            {remainingLabel}
+          </span>
+        </div>
 
         {/* Clipped artwork surface */}
         <div
@@ -209,7 +216,7 @@ function ContinueWatchingCard({
             />
 
             {/* Title Logo or Title Text */}
-            <div className="pointer-events-none absolute inset-x-3.5 bottom-7 z-10 flex items-end">
+            <div className="pointer-events-none absolute inset-x-3 bottom-5.5 z-10 flex items-end">
               {hasLogo ? (
                 <ProtectedTitleLogo
                   src={resolvedLogoUrl!}
@@ -218,15 +225,15 @@ function ContinueWatchingCard({
                   surface="dark"
                   interactiveParent
                   onError={() => onLogoError(key)}
-                  className="max-h-12 max-w-[70%] drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]"
+                  className="max-h-10 max-w-[66%] drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)] sm:max-h-11"
                   fallback={
-                    <span className="font-display line-clamp-2 text-base font-bold leading-tight tracking-tight text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)] sm:text-lg">
+                    <span className="font-display line-clamp-2 text-sm font-bold leading-tight tracking-tight text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)] sm:text-base">
                       {media.title}
                     </span>
                   }
                 />
               ) : (
-                <span className="font-display line-clamp-2 text-base font-bold leading-tight tracking-tight text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)] sm:text-lg">
+                <span className="font-display line-clamp-2 text-sm font-bold leading-tight tracking-tight text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)] sm:text-base">
                   {media.title}
                 </span>
               )}
@@ -235,7 +242,7 @@ function ContinueWatchingCard({
             {/* Playback progress bar */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-3.5 bottom-3 z-10 h-1.5 overflow-hidden rounded-full bg-white/25"
+              className="pointer-events-none absolute inset-x-3 bottom-2.5 z-10 h-1 overflow-hidden rounded-full bg-white/25"
             >
               <div
                 className="h-full rounded-full bg-[#e50914] transition-all duration-200"
@@ -272,24 +279,24 @@ function ContinueWatchingCard({
         </svg>
 
         {/* Top-right circular glass actions: mark watched / remove */}
-        <div className="absolute right-2.5 top-2.5 z-30 flex items-center gap-1.5">
+        <div className="absolute right-2 top-2 z-30 flex items-center gap-1">
           <button
             type="button"
             onClick={() => onMarkCompleted(key)}
             aria-label={`Marcar ${media.title} como assistido`}
             title="Marcar como assistido"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white backdrop-blur-md transition-colors hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-white"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white backdrop-blur-md transition-colors hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-white"
           >
-            <Check className="h-4 w-4" aria-hidden="true" />
+            <Check className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           <button
             type="button"
             onClick={() => onDismiss(key)}
             aria-label={`Remover ${media.title} de Continuar assistindo`}
             title="Remover da lista"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white backdrop-blur-md transition-colors hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-white"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white backdrop-blur-md transition-colors hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-white"
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       </div>
