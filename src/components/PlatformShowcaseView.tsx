@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Pause, Play } from 'lucide-react';
 import { motion } from 'motion/react';
+import { CURATED_CATALOG } from '../data/catalogSeed';
 import { useLanguage } from '../i18n/LanguageContext';
 import type {
   MediaItem,
   PlatformCatalogResponse,
   StreamingPlatformConfig,
 } from '../types/media';
+import { filterKidsSafeItems } from '../utils/kidsFilter';
 import { getMediaKey } from '../utils/media';
 import {
   buildCollageTiles,
@@ -18,6 +20,7 @@ import { MediaCard } from './MediaCard';
 interface PlatformShowcaseViewProps {
   platform: StreamingPlatformConfig;
   watchlistKeys: Set<string>;
+  isKids?: boolean;
   onSelectMedia: (item: MediaItem) => void;
   onToggleWatchlist: (item: MediaItem) => void;
   onBack: () => void;
@@ -26,15 +29,27 @@ interface PlatformShowcaseViewProps {
 export function PlatformShowcaseView({
   platform,
   watchlistKeys,
+  isKids = false,
   onSelectMedia,
   onToggleWatchlist,
   onBack,
 }: PlatformShowcaseViewProps) {
   const { language, t } = useLanguage();
-  const initialSeed = useMemo(
-    () => splitSeedIntoPlatformSections(platform.slug),
-    [platform.slug]
-  );
+  const buildSeedSections = useCallback(() => {
+    const seed = splitSeedIntoPlatformSections(platform.slug);
+    if (!isKids) return seed;
+    const safeOriginals = filterKidsSafeItems(seed.originals);
+    const safeHighlights = filterKidsSafeItems(seed.highlights);
+    const safeExplore = filterKidsSafeItems(seed.explore);
+    const safeFallback = filterKidsSafeItems(CURATED_CATALOG);
+    return {
+      originals: safeOriginals.length > 0 ? safeOriginals : safeFallback.slice(0, 10),
+      highlights: safeHighlights.length > 0 ? safeHighlights : safeFallback.slice(6, 16),
+      explore: safeExplore.length > 0 ? safeExplore : safeFallback,
+    };
+  }, [platform.slug, isKids]);
+
+  const initialSeed = useMemo(() => buildSeedSections(), [buildSeedSections]);
 
   const [originals, setOriginals] = useState<MediaItem[]>(initialSeed.originals);
   const [highlights, setHighlights] = useState<MediaItem[]>(
@@ -49,20 +64,27 @@ export function PlatformShowcaseView({
   }, [platform.slug]);
 
   useEffect(() => {
-    const seed = splitSeedIntoPlatformSections(platform.slug);
+    const seed = buildSeedSections();
     setOriginals(seed.originals);
     setHighlights(seed.highlights);
     setExplore(seed.explore);
     setLoading(true);
 
     let active = true;
-    fetch(`/api/platform/${platform.slug}?lang=${encodeURIComponent(language)}`)
+    fetch(
+      `/api/platform/${platform.slug}?lang=${encodeURIComponent(language)}${isKids ? '&kids=1' : ''}`
+    )
       .then((res) => (res.ok ? (res.json() as Promise<PlatformCatalogResponse>) : null))
       .then((data) => {
         if (!active || !data) return;
-        if (data.originals?.length) setOriginals(data.originals);
-        if (data.highlights?.length) setHighlights(data.highlights);
-        if (data.explore?.length) setExplore(data.explore);
+        const filterList = (list?: MediaItem[]) =>
+          isKids ? filterKidsSafeItems(list ?? []) : (list ?? []);
+        const nextOriginals = filterList(data.originals);
+        const nextHighlights = filterList(data.highlights);
+        const nextExplore = filterList(data.explore);
+        if (nextOriginals.length) setOriginals(nextOriginals);
+        if (nextHighlights.length) setHighlights(nextHighlights);
+        if (nextExplore.length) setExplore(nextExplore);
       })
       .catch(() => {
         // Keep seed fallback cleanly
@@ -74,7 +96,7 @@ export function PlatformShowcaseView({
     return () => {
       active = false;
     };
-  }, [platform.slug, language]);
+  }, [platform.slug, language, isKids, buildSeedSections]);
 
   const collageTiles = useMemo(() => {
     const withPosters = [...originals, ...highlights, ...explore].filter((m) =>

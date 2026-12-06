@@ -103,20 +103,29 @@ export function deduplicateCategoryShelves(
     .filter((shelf) => shelf.items.length > 0);
 }
 
+import {
+  filterKidsCategoryShelves,
+  filterKidsSafeItems,
+} from './kidsFilter';
+
 const CHRISTMAS_MOVIE_ID_SET = new Set<number>(CHRISTMAS_MOVIE_TMDB_IDS);
 const CHRISTMAS_TV_ID_SET = new Set<number>(CHRISTMAS_TV_TMDB_IDS);
 
 export function buildSeedCategoryShelves(
   scope: CategoryScope,
-  sourceCatalog: MediaItem[] = CURATED_CATALOG
+  sourceCatalog: MediaItem[] = CURATED_CATALOG,
+  isKids = false
 ): CategoryShelfData[] {
+  const effectiveCatalog = isKids
+    ? filterKidsSafeItems(sourceCatalog)
+    : sourceCatalog;
   const categories = getCategoriesForScope(scope);
   const rawShelves: CategoryShelfData[] = categories.map((cat) => {
     if (cat.id === 'filmes-de-natal') {
-      const holidayMovies = sourceCatalog.filter(
+      const holidayMovies = effectiveCatalog.filter(
         (item) => item.mediaType === 'movie' && CHRISTMAS_MOVIE_ID_SET.has(item.id)
       );
-      const familyFallback = sourceCatalog.filter(
+      const familyFallback = effectiveCatalog.filter(
         (item) =>
           item.mediaType === 'movie' &&
           !CHRISTMAS_MOVIE_ID_SET.has(item.id) &&
@@ -130,10 +139,10 @@ export function buildSeedCategoryShelves(
     }
 
     if (cat.id === 'espetaculos-de-natal') {
-      const holidayTv = sourceCatalog.filter(
+      const holidayTv = effectiveCatalog.filter(
         (item) => item.mediaType === 'tv' && CHRISTMAS_TV_ID_SET.has(item.id)
       );
-      const familyFallback = sourceCatalog.filter(
+      const familyFallback = effectiveCatalog.filter(
         (item) =>
           item.mediaType === 'tv' &&
           !CHRISTMAS_TV_ID_SET.has(item.id) &&
@@ -146,7 +155,7 @@ export function buildSeedCategoryShelves(
       };
     }
 
-    const matching = sourceCatalog.filter((item) => {
+    const matching = effectiveCatalog.filter((item) => {
       if (scope !== 'all' && item.mediaType !== scope) return false;
       return item.genreIds.some((gid) => cat.seedGenreIds.includes(gid));
     });
@@ -155,7 +164,7 @@ export function buildSeedCategoryShelves(
         ? matching
         : [
             ...matching,
-            ...sourceCatalog.filter(
+            ...effectiveCatalog.filter(
               (item) =>
                 (scope === 'all' || item.mediaType === scope) &&
                 !matching.includes(item)
@@ -168,5 +177,8 @@ export function buildSeedCategoryShelves(
     };
   });
 
-  return deduplicateCategoryShelves(rawShelves, 12, 4);
+  const deduplicated = deduplicateCategoryShelves(rawShelves, 12, 4);
+  return isKids
+    ? filterKidsCategoryShelves(deduplicated, effectiveCatalog)
+    : deduplicated;
 }

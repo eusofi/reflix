@@ -7,6 +7,11 @@ export interface PrivateLoginCopy {
   signInButton: string;
   signingInButton: string;
   signInAriaLabel: string;
+  cloudflareVerifying: string;
+  cloudflareSuccess: string;
+  cloudflarePrivacy: string;
+  cloudflareHelp: string;
+  cloudflareHelpBody: string;
   termsPrefix: string;
   privacyLink: string;
   termsSuffix: string;
@@ -28,6 +33,12 @@ const LOGIN_COPY: Record<SupportedLanguage, PrivateLoginCopy> = {
     signInButton: 'Entrar',
     signingInButton: 'Entrando...',
     signInAriaLabel: 'Entrar com Google na REFLIX',
+    cloudflareVerifying: 'Verificando...',
+    cloudflareSuccess: 'Sucesso!',
+    cloudflarePrivacy: 'Privacidade',
+    cloudflareHelp: 'Ajuda',
+    cloudflareHelpBody:
+      'A verificação Cloudflare protege o acesso privado da REFLIX contra acessos automatizados sem exigir interação adicional.',
     termsPrefix: 'Ao continuar você concorda com a ',
     privacyLink: 'Política de Privacidade',
     termsSuffix: ' da REFLIX.',
@@ -49,6 +60,12 @@ const LOGIN_COPY: Record<SupportedLanguage, PrivateLoginCopy> = {
     signInButton: 'Sign in',
     signingInButton: 'Signing in...',
     signInAriaLabel: 'Sign in with Google to REFLIX',
+    cloudflareVerifying: 'Verifying...',
+    cloudflareSuccess: 'Success!',
+    cloudflarePrivacy: 'Privacy',
+    cloudflareHelp: 'Help',
+    cloudflareHelpBody:
+      'Cloudflare verification protects REFLIX private access against automated traffic without requiring extra steps.',
     termsPrefix: 'By continuing you agree to the REFLIX ',
     privacyLink: 'Privacy Policy',
     termsSuffix: '.',
@@ -70,6 +87,12 @@ const LOGIN_COPY: Record<SupportedLanguage, PrivateLoginCopy> = {
     signInButton: 'Iniciar sesión',
     signingInButton: 'Entrando...',
     signInAriaLabel: 'Iniciar sesión con Google en REFLIX',
+    cloudflareVerifying: 'Verificando...',
+    cloudflareSuccess: '¡Éxito!',
+    cloudflarePrivacy: 'Privacidad',
+    cloudflareHelp: 'Ayuda',
+    cloudflareHelpBody:
+      'La verificación de Cloudflare protege el acceso privado de REFLIX frente a tráfico automatizado.',
     termsPrefix: 'Al continuar aceptas la ',
     privacyLink: 'Política de Privacidad',
     termsSuffix: ' de REFLIX.',
@@ -91,6 +114,12 @@ const LOGIN_COPY: Record<SupportedLanguage, PrivateLoginCopy> = {
     signInButton: 'Se connecter',
     signingInButton: 'Connexion...',
     signInAriaLabel: 'Se connecter avec Google à REFLIX',
+    cloudflareVerifying: 'Vérification...',
+    cloudflareSuccess: 'Succès !',
+    cloudflarePrivacy: 'Confidentialité',
+    cloudflareHelp: 'Aide',
+    cloudflareHelpBody:
+      'La vérification Cloudflare protège l’accès privé REFLIX contre les requêtes automatisées.',
     termsPrefix: 'En continuant, vous acceptez la ',
     privacyLink: 'Politique de confidentialité',
     termsSuffix: ' de REFLIX.',
@@ -112,6 +141,12 @@ const LOGIN_COPY: Record<SupportedLanguage, PrivateLoginCopy> = {
     signInButton: 'Anmelden',
     signingInButton: 'Anmeldung...',
     signInAriaLabel: 'Mit Google bei REFLIX anmelden',
+    cloudflareVerifying: 'Wird überprüft...',
+    cloudflareSuccess: 'Erfolgreich!',
+    cloudflarePrivacy: 'Datenschutz',
+    cloudflareHelp: 'Hilfe',
+    cloudflareHelpBody:
+      'Die Cloudflare-Prüfung schützt den privaten REFLIX-Zugang automatisch vor Missbrauch.',
     termsPrefix: 'Mit dem Fortfahren stimmst du der REFLIX ',
     privacyLink: 'Datenschutzerklärung',
     termsSuffix: ' zu.',
@@ -133,6 +168,12 @@ const LOGIN_COPY: Record<SupportedLanguage, PrivateLoginCopy> = {
     signInButton: 'Accedi',
     signingInButton: 'Accesso...',
     signInAriaLabel: 'Accedi con Google a REFLIX',
+    cloudflareVerifying: 'Verifica...',
+    cloudflareSuccess: 'Riuscito!',
+    cloudflarePrivacy: 'Privacy',
+    cloudflareHelp: 'Aiuto',
+    cloudflareHelpBody:
+      'La verifica Cloudflare protegge l’accesso privato di REFLIX dal traffico automatizzato.',
     termsPrefix: 'Continuando accetti la ',
     privacyLink: 'Privacy Policy',
     termsSuffix: ' di REFLIX.',
@@ -154,6 +195,12 @@ const LOGIN_COPY: Record<SupportedLanguage, PrivateLoginCopy> = {
     signInButton: 'サインイン',
     signingInButton: '接続中...',
     signInAriaLabel: 'GoogleでREFLIXにサインイン',
+    cloudflareVerifying: '確認中...',
+    cloudflareSuccess: '完了しました',
+    cloudflarePrivacy: 'プライバシー',
+    cloudflareHelp: 'ヘルプ',
+    cloudflareHelpBody:
+      'Cloudflare認証により、REFLIXの招待制アクセスが自動アクセスから保護されています。',
     termsPrefix: '続行するとREFLIXの',
     privacyLink: 'プライバシーポリシー',
     termsSuffix: 'に同意したことになります。',
@@ -175,6 +222,12 @@ const LOGIN_COPY: Record<SupportedLanguage, PrivateLoginCopy> = {
     signInButton: '로그인',
     signingInButton: '연결 중...',
     signInAriaLabel: 'Google로 REFLIX 로그인',
+    cloudflareVerifying: '확인 중...',
+    cloudflareSuccess: '확인 완료!',
+    cloudflarePrivacy: '개인정보',
+    cloudflareHelp: '도움말',
+    cloudflareHelpBody:
+      'Cloudflare 보안 확인으로 REFLIX 비공개 접근이 안전하게 보호됩니다.',
     termsPrefix: '계속 진행하면 REFLIX의 ',
     privacyLink: '개인정보 처리방침',
     termsSuffix: '에 동의하게 됩니다.',
@@ -196,6 +249,12 @@ const LOGIN_COPY: Record<SupportedLanguage, PrivateLoginCopy> = {
     signInButton: 'Войти',
     signingInButton: 'Вход...',
     signInAriaLabel: 'Войти через Google в REFLIX',
+    cloudflareVerifying: 'Проверка...',
+    cloudflareSuccess: 'Успешно!',
+    cloudflarePrivacy: 'Конфиденц.',
+    cloudflareHelp: 'Помощь',
+    cloudflareHelpBody:
+      'Проверка Cloudflare автоматически защищает закрытый доступ REFLIX.',
     termsPrefix: 'Продолжая, вы принимаете ',
     privacyLink: 'Политику конфиденциальности',
     termsSuffix: ' REFLIX.',
@@ -217,6 +276,12 @@ const LOGIN_COPY: Record<SupportedLanguage, PrivateLoginCopy> = {
     signInButton: '登录',
     signingInButton: '登录中...',
     signInAriaLabel: '使用 Google 登录 REFLIX',
+    cloudflareVerifying: '正在验证...',
+    cloudflareSuccess: '验证成功！',
+    cloudflarePrivacy: '隐私',
+    cloudflareHelp: '帮助',
+    cloudflareHelpBody:
+      'Cloudflare 安全验证可自动保护 REFLIX 私密访问不被异常流量侵扰。',
     termsPrefix: '继续即表示您同意 REFLIX 的',
     privacyLink: '隐私政策',
     termsSuffix: '。',

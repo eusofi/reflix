@@ -80,6 +80,10 @@ import {
   removeContinueWatching,
   upsertContinueWatching,
 } from './utils/continueWatching';
+import {
+  filterKidsSafeItems,
+  isKidsSafeMedia,
+} from './utils/kidsFilter';
 import { filterMediaCatalog, getMediaKey } from './utils/media';
 import { getPlatformBySlug } from './utils/platforms';
 import {
@@ -222,6 +226,8 @@ export default function App() {
     [profiles, activeProfileId]
   );
 
+  const isKidsProfile = Boolean(activeProfile?.isKids);
+
   const activeProfileSettings = useMemo(
     () => resolveProfileSettings(activeProfile),
     [activeProfile]
@@ -247,6 +253,13 @@ export default function App() {
 
   // Sync dark class on <html>
   useEffect(() => {
+    if (
+      import.meta.env.DEV &&
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('catalog-preview') === '1'
+    ) {
+      return;
+    }
     const root = document.documentElement;
     if (isDark) {
       root.classList.add('dark');
@@ -629,10 +642,10 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  // Reset to page 1 when filters change
+  // Reset to page 1 when filters or kids profile change
   useEffect(() => {
     setPage(1);
-  }, [activeSection, debouncedQuery, reloadNonce]);
+  }, [activeSection, debouncedQuery, reloadNonce, isKidsProfile]);
 
   // Fetch catalog when authorized & inside a profile
   useEffect(() => {
@@ -656,6 +669,9 @@ export default function App() {
     params.set('category', activeSection);
     params.set('page', String(page));
     params.set('lang', language);
+    if (isKidsProfile) {
+      params.set('kids', '1');
+    }
     if (debouncedQuery) {
       params.set('query', debouncedQuery);
     }
@@ -669,7 +685,10 @@ export default function App() {
       })
       .then((data) => {
         if (cancelled) return;
-        const incoming = data.items ?? [];
+        const rawIncoming = data.items ?? [];
+        const incoming = isKidsProfile
+          ? filterKidsSafeItems(rawIncoming)
+          : rawIncoming;
         setTotalPages(data.totalPages || 1);
         setCatalogItems((prev) => {
           if (page === 1) return incoming;
@@ -701,6 +720,7 @@ export default function App() {
   }, [
     accessStatus,
     activeProfile,
+    isKidsProfile,
     activeSection,
     debouncedQuery,
     page,
@@ -799,6 +819,7 @@ export default function App() {
         }
       }
       setProfileGateManageMode(false);
+      setSelectedPlatform(null);
       setActivePlayback(null);
       setActiveProfileId(profile.id);
     },
@@ -1014,14 +1035,23 @@ export default function App() {
     setTasteProfile(createEmptyTasteProfile());
   }, []);
 
+  const visibleContinueWatching = useMemo(
+    () =>
+      isKidsProfile
+        ? continueWatching.filter((entry) => isKidsSafeMedia(entry.media))
+        : continueWatching,
+    [continueWatching, isKidsProfile]
+  );
+
   const displayedItems = useMemo(() => {
     if (activeSection === 'watchlist') {
-      return filterMediaCatalog(watchlist, {
+      const baseWatchlist = filterMediaCatalog(watchlist, {
         query: debouncedQuery,
       });
+      return isKidsProfile ? filterKidsSafeItems(baseWatchlist) : baseWatchlist;
     }
-    return catalogItems;
-  }, [activeSection, watchlist, catalogItems, debouncedQuery]);
+    return isKidsProfile ? filterKidsSafeItems(catalogItems) : catalogItems;
+  }, [activeSection, watchlist, catalogItems, debouncedQuery, isKidsProfile]);
 
   const showHomeSections =
     activeSection === 'home' && debouncedQuery.length === 0;
@@ -1304,10 +1334,14 @@ export default function App() {
           isOwner={isOwner}
           onSwitchProfile={() => {
             setProfileGateManageMode(false);
+            setSelectedPlatform(null);
+            setActivePlayback(null);
             setActiveProfileId(null);
           }}
           onManageProfiles={() => {
             setProfileGateManageMode(true);
+            setSelectedPlatform(null);
+            setActivePlayback(null);
             setActiveProfileId(null);
           }}
           onSignOut={() => {
@@ -1333,6 +1367,7 @@ export default function App() {
                   initialEpisode={activePlayback.episode}
                   initialResumeTime={activePlayback.resumeTime}
                   addons={installedAddons}
+                  isKids={isKidsProfile}
                   autoplayNextEpisode={activeProfileSettings.autoplayNextEpisode}
                   autoSkipIntro={activeProfileSettings.autoSkipIntro}
                   subtitleLanguage={activeProfileSettings.subtitleLanguage}
@@ -1357,6 +1392,7 @@ export default function App() {
                 <PlatformShowcaseView
                   platform={selectedPlatformConfig}
                   watchlistKeys={watchlistKeys}
+                  isKids={isKidsProfile}
                   onSelectMedia={handleOpenMedia}
                   onToggleWatchlist={toggleWatchlist}
                   onBack={() => setSelectedPlatform(null)}
@@ -1379,15 +1415,16 @@ export default function App() {
                       items={spotlightItems}
                       watchlistKeys={watchlistKeys}
                       autoplayPreviews={activeProfileSettings.autoplayPreviews}
+                      isKids={isKidsProfile}
                       onWatch={handleOpenMedia}
                       onToggleWatchlist={toggleWatchlist}
                     />
                   )
                 )}
 
-                {showHomeSections && continueWatching.length > 0 && (
+                {showHomeSections && visibleContinueWatching.length > 0 && (
                   <ContinueWatchingSection
-                    items={continueWatching}
+                    items={visibleContinueWatching}
                     onResume={handleResumeEntry}
                     onMarkCompleted={handleRemoveContinueWatching}
                     onDismiss={handleRemoveContinueWatching}
@@ -1396,7 +1433,7 @@ export default function App() {
 
                 {(showHomeSections || activeSection === 'trending') &&
                   debouncedQuery.length === 0 && (
-                    <TopTenSection onSelect={handleOpenMedia} />
+                    <TopTenSection isKids={isKidsProfile} onSelect={handleOpenMedia} />
                   )}
 
                 {showHomeSections && (
@@ -1416,6 +1453,7 @@ export default function App() {
                     }
                     tasteProfile={tasteProfile}
                     watchlistKeys={watchlistKeys}
+                    isKids={isKidsProfile}
                     onSelectMedia={handleOpenMedia}
                     onMoreInfo={(item) => setInfoModalItem(item)}
                     onToggleWatchlist={toggleWatchlist}

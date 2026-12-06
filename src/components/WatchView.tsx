@@ -4,10 +4,9 @@ import {
   ArrowLeft,
   Bookmark,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Copy,
-  ExternalLink,
   Loader2,
   Pause,
   Play,
@@ -25,12 +24,18 @@ import type {
   ProfileDataUsageTier,
   SeasonEpisodesResponse,
   StremioAddon,
-  StremioAddonStreamStatus,
   StremioStreamItem,
   StremioStreamsResponse,
 } from '../types/media';
 import { resolveMediaAwards } from '../utils/awards';
+import {
+  buildDeterministicPalette,
+  extractThemePaletteFromRgba,
+  hexToRgba,
+  type MediaThemePalette,
+} from '../utils/colorTheme';
 import { formatPlaybackTimestamp } from '../utils/continueWatching';
+import { filterKidsSafeItems } from '../utils/kidsFilter';
 import {
   buildFallbackEpisodes,
   clampSeasonAndEpisode,
@@ -57,6 +62,7 @@ import { StremioStreamPlayer } from './StremioStreamPlayer';
 interface WatchViewProps {
   item: MediaItem;
   isSaved: boolean;
+  isKids?: boolean;
   watchlistKeys?: Set<string>;
   initialSeason?: number;
   initialEpisode?: number;
@@ -116,6 +122,7 @@ function CastPortraitAvatar({ person }: { person: CastMember }) {
 export function WatchView({
   item: initialItem,
   isSaved,
+  isKids = false,
   watchlistKeys,
   initialSeason = 1,
   initialEpisode = 1,
@@ -185,19 +192,20 @@ export function WatchView({
     return new URLSearchParams(window.location.search).get('autoplay') === '1';
   });
 
+  const [seasonMenuOpen, setSeasonMenuOpen] = useState<boolean>(false);
+  const [loadedEpisodeImgs, setLoadedEpisodeImgs] = useState<Record<string, boolean>>({});
+  const [failedEpisodeImgs, setFailedEpisodeImgs] = useState<Record<string, boolean>>({});
+  const [extractedPalette, setExtractedPalette] = useState<MediaThemePalette | null>(
+    null
+  );
+
   const resolvedTitleLogo = useResolvedTitleLogo(details, language);
   const effectiveLogoUrl = details.logoUrl || resolvedTitleLogo;
 
   const [stremioStreams, setStremioStreams] = useState<StremioStreamItem[]>([]);
-  const [stremioStatuses, setStremioStatuses] = useState<
-    StremioAddonStreamStatus[]
-  >([]);
   const [loadingStreams, setLoadingStreams] = useState<boolean>(false);
   const [selectedStream, setSelectedStream] =
     useState<StremioStreamItem | null>(null);
-  const [addonStreamFilter, setAddonStreamFilter] = useState<string>('all');
-  const [visibleStreamLimit, setVisibleStreamLimit] = useState<number>(60);
-  const [copiedUid, setCopiedUid] = useState<string | null>(null);
   const [soloProxyToken, setSoloProxyToken] = useState<string | null>(null);
   const [useProxyFallback, setUseProxyFallback] = useState<boolean>(false);
   const [compatHlsState, setCompatHlsState] = useState<{
@@ -212,6 +220,8 @@ export function WatchView({
   const trailerVideoRef = useRef<HTMLVideoElement | null>(null);
   const trailerHlsRef = useRef<Hls | null>(null);
   const heroBackdropImgRef = useRef<HTMLImageElement>(null);
+  const seasonMenuRef = useRef<HTMLDivElement>(null);
+  const episodesScrollerRef = useRef<HTMLDivElement>(null);
   const compatRequestInFlightRef = useRef<boolean>(false);
   const compatLastOffsetRef = useRef<number>(-1);
   const latestDurationRef = useRef<number>(
@@ -279,7 +289,8 @@ export function WatchView({
   // Build deterministic fallback rails from curated catalog so recommendations are never empty
   const fallbackRails = useMemo(() => {
     const key = getMediaKey(details);
-    const others = CURATED_CATALOG.filter((entry) => getMediaKey(entry) !== key);
+    const pool = isKids ? filterKidsSafeItems(CURATED_CATALOG) : CURATED_CATALOG;
+    const others = pool.filter((entry) => getMediaKey(entry) !== key);
     const matching = others.filter(
       (entry) =>
         entry.mediaType === details.mediaType ||
@@ -293,7 +304,7 @@ export function WatchView({
       .sort((a, b) => b.voteAverage - a.voteAverage)
       .slice(0, 12);
     return { mergedLike, mergedTrending };
-  }, [details]);
+  }, [details, isKids]);
 
   // Fetch full TMDB details + related rails whenever active item changes
   useEffect(() => {
@@ -309,6 +320,9 @@ export function WatchView({
     setBackdropFailed(false);
     setIsTrailerPaused(false);
     setIsTrailerMuted(true);
+    setSeasonMenuOpen(false);
+    setLoadedEpisodeImgs({});
+    setFailedEpisodeImgs({});
 
     if (isNewMedia) {
       currentSeasonRef.current = initialSeason;
@@ -321,9 +335,8 @@ export function WatchView({
       lastPlayerTimeRef.current = 0;
     }
 
-    fetch(
-      `/api/details/${currentSourceItem.mediaType}/${currentSourceItem.id}?lang=${encodeURIComponent(language)}`
-    )
+    const detailsUrl = `/api/details/${currentSourceItem.mediaType}/${currentSourceItem.id}?lang=${encodeURIComponent(language)}${isKids ? '&kids=1' : ''}`;
+    fetch(detailsUrl)
       .then((res) => (res.ok ? res.json() : null))
       .then(
         (
@@ -338,6 +351,7 @@ export function WatchView({
             const merged = {
               ...data.item,
               logoUrl: data.item.logoUrl ?? currentSourceItem.logoUrl,
+              palette: data.item.palette ?? currentSourceItem.palette,
             };
             setDetails(merged);
             latestDetailsRef.current = merged;
@@ -359,12 +373,18 @@ export function WatchView({
             }
           }
           if (data?.youMightAlsoLike?.length) {
-            setYouMightAlsoLike(data.youMightAlsoLike);
+            setYouMightAlsoLike(
+              isKids
+                ? filterKidsSafeItems(data.youMightAlsoLike)
+                : data.youMightAlsoLike
+            );
           } else {
             setYouMightAlsoLike([]);
           }
           if (data?.trendingNow?.length) {
-            setTrendingNow(data.trendingNow);
+            setTrendingNow(
+              isKids ? filterKidsSafeItems(data.trendingNow) : data.trendingNow
+            );
           } else {
             setTrendingNow([]);
           }
@@ -377,7 +397,7 @@ export function WatchView({
     return () => {
       active = false;
     };
-  }, [currentSourceItem, initialSeason, initialEpisode, language]);
+  }, [currentSourceItem, initialSeason, initialEpisode, language, isKids]);
 
   // Fetch episodes for TV series
   useEffect(() => {
@@ -400,12 +420,26 @@ export function WatchView({
         if (data?.episodes && data.episodes.length > 0) {
           setEpisodes(data.episodes);
         } else {
-          setEpisodes(buildFallbackEpisodes(season, fallbackCount));
+          setEpisodes(
+            buildFallbackEpisodes(
+              season,
+              fallbackCount,
+              details.backdropUrl || details.posterUrl || null,
+              details.voteAverage ?? null
+            )
+          );
         }
       })
       .catch(() => {
         if (!active) return;
-        setEpisodes(buildFallbackEpisodes(season, fallbackCount));
+        setEpisodes(
+          buildFallbackEpisodes(
+            season,
+            fallbackCount,
+            details.backdropUrl || details.posterUrl || null,
+            details.voteAverage ?? null
+          )
+        );
       })
       .finally(() => {
         if (active) setLoadingEpisodes(false);
@@ -414,14 +448,22 @@ export function WatchView({
     return () => {
       active = false;
     };
-  }, [details.id, details.mediaType, details.seasons, season, language]);
+  }, [
+    details.id,
+    details.mediaType,
+    details.seasons,
+    details.backdropUrl,
+    details.posterUrl,
+    details.voteAverage,
+    season,
+    language,
+  ]);
 
   // Query enabled Stremio addons (including FenixFlix) when player is opened
   useEffect(() => {
     if (!playerOpen) return;
     if (enabledStreamAddons.length === 0) {
       setStremioStreams([]);
-      setStremioStatuses([]);
       setSelectedStream(null);
       setLoadingStreams(false);
       return;
@@ -430,10 +472,7 @@ export function WatchView({
     let cancelled = false;
     setLoadingStreams(true);
     setStremioStreams([]);
-    setStremioStatuses([]);
     setSelectedStream(null);
-    setAddonStreamFilter('all');
-    setVisibleStreamLimit(60);
 
     fetch('/api/stremio/streams', {
       method: 'POST',
@@ -461,7 +500,6 @@ export function WatchView({
         if (cancelled || !data) return;
         const list = data.streams ?? [];
         setStremioStreams(list);
-        setStremioStatuses(data.statuses ?? []);
         setSelectedStream(
           pickPreferredPlayableStream(list, { includeTorrents: false }) ??
             pickPreferredPlayableStream(list, { includeTorrents: true })
@@ -470,7 +508,6 @@ export function WatchView({
       .catch(() => {
         if (cancelled) return;
         setStremioStreams([]);
-        setStremioStatuses([]);
       })
       .finally(() => {
         if (!cancelled) setLoadingStreams(false);
@@ -507,6 +544,86 @@ export function WatchView({
       setBackdropLoaded(true);
     }
   }, [highResBackdrop]);
+
+  // Dynamically extract an atmospheric per-title color theme from TMDB artwork
+  useEffect(() => {
+    const fallbackPalette = details.palette
+      ? {
+          from: details.palette.from,
+          to: details.palette.to,
+          accent: details.palette.to,
+        }
+      : buildDeterministicPalette(getMediaKey(details));
+
+    setExtractedPalette(fallbackPalette);
+
+    const artUrl = details.backdropUrl || details.posterUrl;
+    if (!artUrl) return;
+
+    let cancelled = false;
+    const isTmdbUrl = /^https:\/\/image\.tmdb\.org\/t\/p\//i.test(artUrl);
+    const thumbSrc = isTmdbUrl
+      ? `/api/tmdb-thumb?url=${encodeURIComponent(artUrl)}`
+      : artUrl;
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (cancelled) return;
+      try {
+        const w = 48;
+        const h = 27;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const data = ctx.getImageData(0, 0, w, h).data;
+        const derived = extractThemePaletteFromRgba(data, getMediaKey(details));
+        setExtractedPalette(
+          details.palette
+            ? {
+                from: details.palette.from,
+                to: details.palette.to,
+                accent: derived.accent,
+              }
+            : derived
+        );
+      } catch {
+        // Keep seeded/deterministic fallback palette if canvas sampling is unavailable
+      }
+    };
+    img.src = thumbSrc;
+
+    return () => {
+      cancelled = true;
+    };
+  }, [details.id, details.mediaType, details.backdropUrl, details.posterUrl, details.palette]);
+
+  // Close season dropdown menu when clicking outside or pressing Escape
+  useEffect(() => {
+    if (!seasonMenuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        seasonMenuRef.current &&
+        !seasonMenuRef.current.contains(event.target as Node)
+      ) {
+        setSeasonMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSeasonMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [seasonMenuOpen]);
 
   // Resolve direct HD MP4/HLS trailer (never a YouTube bot-walled iframe)
   useEffect(() => {
@@ -844,24 +961,6 @@ export function WatchView({
     () => pickPreferredPlayableStream(stremioStreams, { includeTorrents: true }),
     [stremioStreams]
   );
-  const streamAddonTabs = useMemo(() => {
-    const seen = new Map<string, number>();
-    for (const s of stremioStreams) {
-      seen.set(s.addonName, (seen.get(s.addonName) ?? 0) + 1);
-    }
-    return Array.from(seen.entries()).map(([name, count]) => ({ name, count }));
-  }, [stremioStreams]);
-  const filteredStremioStreams = useMemo(
-    () =>
-      addonStreamFilter === 'all'
-        ? stremioStreams
-        : stremioStreams.filter((s) => s.addonName === addonStreamFilter),
-    [stremioStreams, addonStreamFilter]
-  );
-  const displayedStremioStreams = useMemo(
-    () => filteredStremioStreams.slice(0, visibleStreamLimit),
-    [filteredStremioStreams, visibleStreamLimit]
-  );
 
   const runtimeText = formatRuntime(details.runtime);
   const localizedGenres = useMemo(() => {
@@ -894,19 +993,43 @@ export function WatchView({
   const trendingItems =
     trendingNow.length > 0 ? trendingNow : fallbackRails.mergedTrending;
 
-  const paletteFrom = details.palette?.from ?? '#2b1615';
-  const paletteTo = details.palette?.to ?? '#141720';
+  const themePalette = useMemo<MediaThemePalette>(
+    () =>
+      extractedPalette ??
+      (details.palette
+        ? {
+            from: details.palette.from,
+            to: details.palette.to,
+            accent: details.palette.to,
+          }
+        : buildDeterministicPalette(getMediaKey(details))),
+    [extractedPalette, details]
+  );
+  const paletteFrom = themePalette.from;
+  const paletteTo = themePalette.to;
+  const themedSurfaceStyle = useMemo(
+    () => ({
+      backgroundColor: hexToRgba(themePalette.to, 0.18),
+      borderColor: hexToRgba(themePalette.accent, 0.18),
+    }),
+    [themePalette]
+  );
   const isCurrentSaved = watchlistKeys
     ? watchlistKeys.has(getMediaKey(details))
     : isSaved;
 
   return (
-    <div className="platform-theme-dark relative isolate mx-auto w-full max-w-5xl text-white">
+    <div
+      data-testid="watch-view-root"
+      data-theme-from={paletteFrom}
+      data-theme-to={paletteTo}
+      className="platform-theme-dark relative isolate mx-auto w-full max-w-5xl text-white"
+    >
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 -z-10 bg-[#0b0c11]"
+        className="pointer-events-none fixed inset-0 -z-10 bg-[#0b0c11] transition-[background-image] duration-500"
         style={{
-          backgroundImage: `radial-gradient(110% 420px at 50% 0%, ${paletteFrom}aa 0%, ${paletteTo}55 46%, rgba(11, 12, 17, 0.98) 82%)`,
+          backgroundImage: `radial-gradient(125% 540px at 50% 0%, ${hexToRgba(paletteTo, 0.54)} 0%, ${hexToRgba(paletteFrom, 0.42)} 48%, rgba(11, 12, 17, 0.98) 88%)`,
         }}
       />
       {playerOpen ? (
@@ -945,15 +1068,6 @@ export function WatchView({
                     <span>Modo Compatível H.264</span>
                   </button>
                 )}
-
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 text-xs font-medium text-white/90 transition-colors hover:bg-white/[0.16]"
-              >
-                <Puzzle className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t.manageAddons}</span>
-              </button>
             </div>
           </div>
 
@@ -1057,13 +1171,13 @@ export function WatchView({
                       <Puzzle className="h-8 w-8 text-white/70" />
                       <p className="mt-3 font-display text-base font-semibold">
                         {stremioStreams.length > 0
-                          ? 'Selecione uma opção na lista abaixo'
+                          ? 'Selecione uma fonte na engrenagem do player'
                           : 'Nenhum stream encontrado nos addons ativos'}
                       </p>
                       <p className="mt-1 max-w-md text-xs text-white/70">
                         {recommendedStream
-                          ? 'Clique em Assistir em qualquer fonte abaixo ou inicie a opção recomendada.'
-                          : 'Verifique ou adicione novos addons na engrenagem ou nas configurações.'}
+                          ? 'Inicie a opção recomendada ou alterne entre seus addons instalados pela engrenagem do player.'
+                          : 'Verifique ou adicione novos addons nas configurações ou pela engrenagem do player.'}
                       </p>
                       <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                         {recommendedStream && (
@@ -1082,7 +1196,7 @@ export function WatchView({
                           className="inline-flex h-10 items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 text-xs font-medium text-white hover:bg-white/20"
                         >
                           <Puzzle className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Gerenciar addons</span>
+                          <span>{t.manageAddons}</span>
                         </button>
                       </div>
                     </>
@@ -1090,177 +1204,6 @@ export function WatchView({
                 </div>
               )}
           </div>
-
-          {/* Addon Streams Picker */}
-          <section
-            aria-label="Fontes e streams dos addons instalados"
-            className="space-y-3 rounded-2xl border border-white/[0.12] bg-white/[0.05] p-4 backdrop-blur-2xl sm:p-5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-sm font-semibold text-white">
-                Fontes disponíveis ({stremioStreams.length})
-              </h2>
-              {stremioStatuses.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 text-[11px] text-white/65">
-                  {stremioStatuses.map((st) => (
-                    <span key={st.addonId}>
-                      {st.addonName}:{' '}
-                      {st.status === 'ok'
-                        ? `${st.count} ${st.count === 1 ? 'stream' : 'streams'}`
-                        : st.status === 'error'
-                          ? st.error || 'erro'
-                          : '0'}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {!loadingStreams && streamAddonTabs.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAddonStreamFilter('all');
-                    setVisibleStreamLimit(60);
-                  }}
-                  className={`h-7 rounded-lg px-2.5 text-xs font-medium transition-colors ${
-                    addonStreamFilter === 'all'
-                      ? 'bg-[#0a84ff] text-white'
-                      : 'bg-white/[0.08] text-white/80 hover:bg-white/[0.14]'
-                  }`}
-                >
-                  Todos ({stremioStreams.length})
-                </button>
-                {streamAddonTabs.map((tab) => (
-                  <button
-                    key={tab.name}
-                    type="button"
-                    onClick={() => {
-                      setAddonStreamFilter(tab.name);
-                      setVisibleStreamLimit(60);
-                    }}
-                    className={`h-7 rounded-lg px-2.5 text-xs font-medium transition-colors ${
-                      addonStreamFilter === tab.name
-                        ? 'bg-[#0a84ff] text-white'
-                        : 'bg-white/[0.08] text-white/80 hover:bg-white/[0.14]'
-                    }`}
-                  >
-                    {tab.name} ({tab.count})
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {loadingStreams ? (
-              <div className="space-y-2">
-                {Array.from({ length: 3 }).map((_, idx) => (
-                  <div
-                    key={idx}
-                    className="mirror-shimmer h-12 rounded-xl"
-                  />
-                ))}
-              </div>
-            ) : stremioStreams.length === 0 ? (
-              <p className="text-xs text-white/65">
-                Nenhum stream retornado para este título pelos addons ativos.
-              </p>
-            ) : (
-              <div className="space-y-2.5">
-                <div className="grid max-h-72 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
-                  {displayedStremioStreams.map((stream) => {
-                    const isSelected = selectedStream?.uid === stream.uid;
-                    const playable = Boolean(getPlayableStreamUrl(stream));
-                    return (
-                      <div
-                        key={stream.uid}
-                        className={`flex items-center justify-between gap-3 rounded-xl border p-3 text-left transition-colors ${
-                          isSelected
-                            ? 'border-[#0a84ff]/60 bg-[#0a84ff]/22'
-                            : 'border-white/[0.09] bg-white/[0.04]'
-                        }`}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-xs font-semibold text-white">
-                              {stream.label}
-                            </span>
-                            <span className="shrink-0 font-mono text-[10px] text-white/60">
-                              · {stream.addonName}
-                            </span>
-                          </div>
-                          {stream.description && (
-                            <p className="mt-0.5 line-clamp-2 whitespace-pre-line text-[11px] text-white/65">
-                              {stream.description}
-                            </p>
-                          )}
-                        </div>
-
-                        {playable ? (
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            {stream.kind === 'torrent' && stream.magnetUrl && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  navigator.clipboard?.writeText(stream.magnetUrl!);
-                                  setCopiedUid(stream.uid);
-                                  window.setTimeout(() => setCopiedUid(null), 2000);
-                                }}
-                                aria-label={`Copiar magnet de ${stream.label}`}
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/[0.08] text-white/85 transition-colors hover:bg-white/[0.16]"
-                              >
-                                {copiedUid === stream.uid ? (
-                                  <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-                                ) : (
-                                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                                )}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setSelectedStream(stream)}
-                              className={`inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-colors ${
-                                isSelected
-                                  ? 'bg-[#0a84ff] text-white'
-                                  : 'bg-white/[0.12] text-white hover:bg-white/[0.22]'
-                              }`}
-                            >
-                              <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-                              <span>{isSelected ? 'Tocando' : 'Assistir'}</span>
-                            </button>
-                          </div>
-                        ) : stream.externalUrl ? (
-                          <a
-                            href={stream.externalUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[#0a84ff] px-2.5 text-xs font-medium text-white hover:bg-[#0070e0]"
-                          >
-                            <span>Abrir</span>
-                            <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                          </a>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {filteredStremioStreams.length > displayedStremioStreams.length && (
-                  <div className="flex justify-center pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setVisibleStreamLimit((n) => n + 60)}
-                      className="inline-flex h-8 items-center rounded-lg border border-white/15 bg-white/[0.08] px-3 text-xs font-medium text-white transition-colors hover:bg-white/[0.16]"
-                    >
-                      Mostrar mais opções (
-                      {filteredStremioStreams.length - displayedStremioStreams.length}{' '}
-                      restantes)
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
         </div>
       ) : (
         <div className="space-y-6">
@@ -1517,7 +1460,8 @@ export function WatchView({
           <section
             aria-label={`Resumo de ${details.title}`}
             data-testid="watch-summary-card"
-            className="rounded-2xl border border-white/[0.13] bg-white/[0.06] p-5 backdrop-blur-2xl sm:p-6"
+            style={themedSurfaceStyle}
+            className="rounded-2xl border p-5 backdrop-blur-2xl sm:p-6"
           >
             <h2 className="font-display text-lg font-bold tracking-tight text-white sm:text-xl">
               {details.title}
@@ -1631,116 +1575,238 @@ export function WatchView({
         </div>
       )}
 
-      {/* TV Seasons & Episodes Picker (Available in both Detail Hero & Player mode) */}
+      {/* TV Seasons & Episodes Horizontal Carousel (Borderless section + frosted season pill dropdown) */}
       {details.mediaType === 'tv' && (
         <section
           aria-label="Seleção de temporada e episódio"
-          className="mt-6 rounded-2xl border border-white/[0.12] bg-white/[0.05] p-4 backdrop-blur-2xl sm:p-5"
+          data-testid="watch-episodes-section"
+          className="mt-7 space-y-4"
         >
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <label
-                htmlFor="season-select"
-                className="text-xs font-medium text-white/70"
-              >
-                {t.seasonLabel}
-              </label>
-              <select
-                id="season-select"
-                value={season}
-                onChange={(e) => handleSeasonChange(Number(e.target.value))}
-                className="h-9 rounded-xl border border-white/15 bg-white/[0.08] px-3 text-sm font-medium text-white focus:border-[#0a84ff] focus:outline-none"
-              >
-                {seasonsList.map((s) => (
-                  <option
-                    key={s.seasonNumber}
-                    value={s.seasonNumber}
-                    className="bg-[#161822] text-white"
-                  >
-                    {s.name} ({s.episodeCount} ep.)
-                  </option>
-                ))}
-              </select>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3.5">
+              <h2 className="font-display text-xl font-bold tracking-tight text-white sm:text-2xl">
+                Episódios
+              </h2>
 
-              <span className="font-mono text-xs text-white/70 tabular-nums">
-                T{String(season).padStart(2, '0')} · E
-                {String(episode).padStart(2, '0')}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={episode <= 1}
-                onClick={() => handleEpisodeSelect(Math.max(1, episode - 1))}
-                className="inline-flex h-8 items-center gap-1 rounded-xl border border-white/15 bg-white/[0.08] px-3 text-xs font-medium text-white transition-colors hover:bg-white/[0.15] disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t.previousLabel}</span>
-              </button>
-              <button
-                type="button"
-                disabled={episode >= maxEpisodesInSeason}
-                onClick={() =>
-                  handleEpisodeSelect(Math.min(maxEpisodesInSeason, episode + 1))
-                }
-                className="inline-flex h-8 items-center gap-1 rounded-xl border border-white/15 bg-white/[0.08] px-3 text-xs font-medium text-white transition-colors hover:bg-white/[0.15] disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <span>{t.nextLabel}</span>
-                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-
-          {activeEpisodeInfo && (
-            <div className="mt-3 text-sm text-white/85">
-              <span className="font-semibold text-white">
-                {activeEpisodeInfo.episodeNumber}. {activeEpisodeInfo.name}
-              </span>
-              {activeEpisodeInfo.overview && (
-                <p className="mt-1 max-w-[75ch] text-xs leading-relaxed text-white/65">
-                  {activeEpisodeInfo.overview}
-                </p>
-              )}
-            </div>
-          )}
-
-          <div className="mt-4">
-            {loadingEpisodes ? (
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-                {Array.from({ length: 4 }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="mirror-shimmer h-11 rounded-xl"
+              <div ref={seasonMenuRef} className="relative">
+                <button
+                  type="button"
+                  data-testid="season-dropdown-trigger"
+                  aria-haspopup="listbox"
+                  aria-expanded={seasonMenuOpen}
+                  onClick={() => setSeasonMenuOpen((prev) => !prev)}
+                  className="inline-flex h-9 items-center gap-2 rounded-full border border-white/20 bg-white/[0.08] px-4 text-sm font-medium text-white backdrop-blur-xl transition-colors hover:bg-white/[0.15]"
+                >
+                  <span>
+                    {seasonsList.find((s) => s.seasonNumber === season)?.name ||
+                      `${t.seasonLabel} ${season}`}
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 opacity-80 transition-transform duration-150 ${
+                      seasonMenuOpen ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
                   />
-                ))}
+                </button>
+
+                {seasonMenuOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Lista de temporadas"
+                    data-testid="season-dropdown-menu"
+                    className="absolute left-0 top-full z-40 mt-2 min-w-[210px] overflow-hidden rounded-2xl border border-white/[0.14] bg-[#141416]/95 p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.82)] backdrop-blur-2xl"
+                  >
+                    {seasonsList.map((s) => {
+                      const isSelected = s.seasonNumber === season;
+                      return (
+                        <button
+                          key={s.seasonNumber}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          onClick={() => {
+                            handleSeasonChange(s.seasonNumber);
+                            setSeasonMenuOpen(false);
+                          }}
+                          className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm transition-colors ${
+                            isSelected
+                              ? 'bg-white/[0.08] font-semibold text-[#e50914]'
+                              : 'text-white/90 hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center">
+                            {isSelected && (
+                              <Check className="h-4 w-4 text-[#e50914]" aria-hidden="true" />
+                            )}
+                          </span>
+                          <span className="truncate">
+                            {s.name || `${t.seasonLabel} ${s.seasonNumber}`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            ) : (
-              <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-                {episodes.map((ep) => {
-                  const isCurrent = ep.episodeNumber === episode;
-                  return (
-                    <button
-                      key={ep.episodeNumber}
-                      type="button"
-                      onClick={() => handleEpisodeSelect(ep.episodeNumber, !playerOpen)}
-                      aria-current={isCurrent ? 'true' : undefined}
-                      className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
-                        isCurrent
-                          ? 'border-[#0a84ff]/60 bg-[#0a84ff]/25 font-semibold text-white'
-                          : 'border-white/[0.09] bg-white/[0.04] text-white/80 hover:bg-white/[0.1]'
-                      }`}
-                    >
-                      <span className="shrink-0 font-mono text-[11px] font-medium opacity-75 tabular-nums">
-                        E{String(ep.episodeNumber).padStart(2, '0')}
-                      </span>
-                      <span className="truncate">{ep.name}</span>
-                    </button>
-                  );
-                })}
+            </div>
+
+            {!loadingEpisodes && episodes.length > 2 && (
+              <div className="hidden items-center gap-1.5 sm:flex">
+                <button
+                  type="button"
+                  onClick={() =>
+                    episodesScrollerRef.current?.scrollBy({
+                      left: -340,
+                      behavior: 'smooth',
+                    })
+                  }
+                  aria-label="Rolar episódios para a esquerda"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white backdrop-blur-md transition-colors hover:bg-white/[0.16]"
+                >
+                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    episodesScrollerRef.current?.scrollBy({
+                      left: 340,
+                      behavior: 'smooth',
+                    })
+                  }
+                  aria-label="Rolar episódios para a direita"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white backdrop-blur-md transition-colors hover:bg-white/[0.16]"
+                >
+                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                </button>
               </div>
             )}
           </div>
+
+          {loadingEpisodes ? (
+            <div className="-mx-2 flex gap-4 overflow-hidden px-2 pb-1">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div
+                  key={i}
+                  style={themedSurfaceStyle}
+                  className="w-[272px] shrink-0 space-y-3 rounded-2xl border p-3.5 sm:w-[300px]"
+                >
+                  <div className="mirror-shimmer aspect-video w-full rounded-xl" />
+                  <div className="mirror-shimmer h-4 w-3/4 rounded-md" />
+                  <div className="space-y-1.5">
+                    <div className="mirror-shimmer h-3 w-full rounded" />
+                    <div className="mirror-shimmer h-3 w-5/6 rounded" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div
+              ref={episodesScrollerRef}
+              data-testid="watch-episodes-carousel"
+              className="no-scrollbar -mx-2 flex snap-x snap-mandatory gap-4 overflow-x-auto px-2 pb-2"
+            >
+              {episodes.map((ep) => {
+                const isCurrent = ep.episodeNumber === episode;
+                const epKey = `${season}:${ep.episodeNumber}`;
+                const thumbUrl = ep.stillUrl || highResBackdrop;
+                const showThumb = Boolean(thumbUrl) && !failedEpisodeImgs[epKey];
+                const isThumbLoaded = Boolean(loadedEpisodeImgs[epKey]);
+                const hasVoteBadge =
+                  typeof ep.voteAverage === 'number' &&
+                  Number.isFinite(ep.voteAverage) &&
+                  ep.voteAverage > 0;
+
+                return (
+                  <button
+                    key={ep.episodeNumber}
+                    type="button"
+                    data-testid={`episode-card-${ep.episodeNumber}`}
+                    onClick={() => handleEpisodeSelect(ep.episodeNumber, !playerOpen)}
+                    aria-current={isCurrent ? 'true' : undefined}
+                    style={{
+                      backgroundColor: hexToRgba(
+                        themePalette.to,
+                        isCurrent ? 0.34 : 0.22
+                      ),
+                      borderColor: isCurrent
+                        ? hexToRgba(themePalette.accent, 0.58)
+                        : hexToRgba(themePalette.accent, 0.2),
+                    }}
+                    className="group w-[272px] shrink-0 snap-start rounded-2xl border p-3.5 text-left backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 sm:w-[300px]"
+                  >
+                    <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black/45">
+                      {showThumb && !isThumbLoaded && (
+                        <div
+                          aria-hidden="true"
+                          className="mirror-shimmer pointer-events-none absolute inset-0"
+                        />
+                      )}
+                      {showThumb ? (
+                        <img
+                          ref={(el) => {
+                            if (
+                              el?.complete &&
+                              el.naturalWidth > 0 &&
+                              !loadedEpisodeImgs[epKey]
+                            ) {
+                              setLoadedEpisodeImgs((prev) =>
+                                prev[epKey] ? prev : { ...prev, [epKey]: true }
+                              );
+                            }
+                          }}
+                          src={thumbUrl!}
+                          alt={`${ep.episodeNumber}. ${ep.name}`}
+                          draggable={false}
+                          referrerPolicy="no-referrer"
+                          onLoad={() =>
+                            setLoadedEpisodeImgs((prev) =>
+                              prev[epKey] ? prev : { ...prev, [epKey]: true }
+                            )
+                          }
+                          onError={() =>
+                            setFailedEpisodeImgs((prev) => ({
+                              ...prev,
+                              [epKey]: true,
+                            }))
+                          }
+                          className={`h-full w-full object-cover object-center transition-all duration-300 group-hover:scale-[1.03] ${
+                            isThumbLoaded ? 'opacity-100' : 'opacity-0'
+                          }`}
+                        />
+                      ) : (
+                        <div
+                          className="h-full w-full"
+                          style={{
+                            background: `linear-gradient(135deg, ${paletteFrom} 0%, ${paletteTo} 100%)`,
+                          }}
+                        />
+                      )}
+
+                      {hasVoteBadge && (
+                        <div className="pointer-events-none absolute left-1/2 top-0 z-10 -translate-x-1/2 rounded-b-lg bg-[#20c9c3] px-2.5 py-0.5 text-[11px] font-bold tracking-tight text-[#042f2e] tabular-nums shadow-sm">
+                          TMDB {ep.voteAverage!.toFixed(1)}
+                        </div>
+                      )}
+
+                      {typeof ep.runtime === 'number' && ep.runtime > 0 && (
+                        <span className="pointer-events-none absolute bottom-2 right-2 z-10 rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-semibold text-white tabular-nums backdrop-blur-sm">
+                          {ep.runtime} m
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="font-display mt-3 line-clamp-1 text-sm font-bold tracking-tight text-white sm:text-[15px]">
+                      {ep.episodeNumber}. {ep.name}
+                    </h3>
+
+                    <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-white/75 sm:text-[13px]">
+                      {ep.overview || 'Sinopse indisponível para este episódio.'}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 
@@ -1756,7 +1822,10 @@ export function WatchView({
 
         <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
           {/* Card 1: Genres, Released, Status */}
-          <div className="space-y-3.5 rounded-2xl border border-white/[0.13] bg-white/[0.06] p-5 backdrop-blur-2xl">
+          <div
+            style={themedSurfaceStyle}
+            className="space-y-3.5 rounded-2xl border p-5 backdrop-blur-2xl"
+          >
             <div>
               <h3 className="text-xs font-semibold text-white">Gêneros</h3>
               <p className="mt-0.5 text-sm text-white/75">
@@ -1781,7 +1850,10 @@ export function WatchView({
           </div>
 
           {/* Card 2: Language, Directed by, Studio */}
-          <div className="space-y-3.5 rounded-2xl border border-white/[0.13] bg-white/[0.06] p-5 backdrop-blur-2xl">
+          <div
+            style={themedSurfaceStyle}
+            className="space-y-3.5 rounded-2xl border p-5 backdrop-blur-2xl"
+          >
             <div>
               <h3 className="text-xs font-semibold text-white">Idioma</h3>
               <p className="mt-0.5 font-mono text-sm uppercase text-white/75">
@@ -1809,7 +1881,10 @@ export function WatchView({
           </div>
 
           {/* Card 3: Cast Names + Overlapping Circular Cast Portraits */}
-          <div className="flex flex-col justify-between space-y-4 rounded-2xl border border-white/[0.13] bg-white/[0.06] p-5 backdrop-blur-2xl">
+          <div
+            style={themedSurfaceStyle}
+            className="flex flex-col justify-between space-y-4 rounded-2xl border p-5 backdrop-blur-2xl"
+          >
             <div>
               <h3 className="text-xs font-semibold text-white">Elenco</h3>
               <p className="mt-1 text-sm leading-relaxed text-white/75">

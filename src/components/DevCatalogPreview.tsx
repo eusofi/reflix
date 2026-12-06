@@ -8,6 +8,7 @@ import type {
   StreamingPlatformSlug,
   StremioAddon,
 } from '../types/media';
+import { filterKidsSafeItems } from '../utils/kidsFilter';
 import { filterMediaCatalog, getMediaKey } from '../utils/media';
 import { getPlatformBySlug } from '../utils/platforms';
 import {
@@ -36,6 +37,11 @@ import { WatchView } from './WatchView';
 
 export function DevCatalogPreview() {
   const { language, t } = useLanguage();
+  const isKidsPreview = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('kids') === '1';
+  }, []);
+
   const initialPlatform = useMemo<StreamingPlatformSlug | null>(() => {
     if (typeof window === 'undefined') return null;
     const raw = new URLSearchParams(window.location.search).get('platform');
@@ -49,8 +55,11 @@ export function DevCatalogPreview() {
 
   const previewContinueWatchingItems = useMemo(() => {
     if (!showContinueWatchingPreview) return [];
-    const movie = CURATED_CATALOG.find((item) => item.mediaType === 'movie');
-    const tv = CURATED_CATALOG.find((item) => item.mediaType === 'tv');
+    const pool = isKidsPreview
+      ? filterKidsSafeItems(CURATED_CATALOG)
+      : CURATED_CATALOG;
+    const movie = pool.find((item) => item.mediaType === 'movie');
+    const tv = pool.find((item) => item.mediaType === 'tv');
     return [
       ...(tv
         ? [
@@ -75,7 +84,7 @@ export function DevCatalogPreview() {
           ]
         : []),
     ];
-  }, [showContinueWatchingPreview]);
+  }, [showContinueWatchingPreview, isKidsPreview]);
 
   const [isDark, setIsDark] = useState<boolean>(
     () =>
@@ -92,8 +101,9 @@ export function DevCatalogPreview() {
   const [selectedMedia, setSelectedMedia] = useState<MediaItem | null>(null);
   const [infoModalItem, setInfoModalItem] = useState<MediaItem | null>(null);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
-  const [catalogItems, setCatalogItems] =
-    useState<MediaItem[]>(CURATED_CATALOG);
+  const [catalogItems, setCatalogItems] = useState<MediaItem[]>(() =>
+    isKidsPreview ? filterKidsSafeItems(CURATED_CATALOG) : CURATED_CATALOG
+  );
   const [watchlist, setWatchlist] = useState<MediaItem[]>([]);
   const [installedAddons, setInstalledAddons] = useState<StremioAddon[]>(
     loadInstalledAddons
@@ -127,6 +137,9 @@ export function DevCatalogPreview() {
     params.set('category', categoryParam);
     params.set('page', '1');
     params.set('lang', language);
+    if (isKidsPreview) {
+      params.set('kids', '1');
+    }
     if (debouncedQuery) {
       params.set('query', debouncedQuery);
     }
@@ -135,7 +148,9 @@ export function DevCatalogPreview() {
       .then((res) => (res.ok ? (res.json() as Promise<CatalogResponse>) : null))
       .then((data) => {
         if (!active || !data?.items) return;
-        setCatalogItems(data.items);
+        setCatalogItems(
+          isKidsPreview ? filterKidsSafeItems(data.items) : data.items
+        );
       })
       .catch(() => {
         // Seed fallback already loaded
@@ -143,7 +158,7 @@ export function DevCatalogPreview() {
     return () => {
       active = false;
     };
-  }, [activeSection, debouncedQuery, language]);
+  }, [activeSection, debouncedQuery, language, isKidsPreview]);
 
   const watchlistKeys = useMemo(
     () => new Set(watchlist.map((item) => getMediaKey(item))),
@@ -192,15 +207,22 @@ export function DevCatalogPreview() {
 
   const displayedGridItems = useMemo(() => {
     if (activeSection === 'watchlist') {
-      return filterMediaCatalog(watchlist, { query: debouncedQuery });
+      const filteredWatchlist = filterMediaCatalog(watchlist, {
+        query: debouncedQuery,
+      });
+      return isKidsPreview
+        ? filterKidsSafeItems(filteredWatchlist)
+        : filteredWatchlist;
     }
     if (debouncedQuery.length > 0) {
-      return catalogItems.length > 0
-        ? catalogItems
-        : filterMediaCatalog(CURATED_CATALOG, { query: debouncedQuery });
+      const base =
+        catalogItems.length > 0
+          ? catalogItems
+          : filterMediaCatalog(CURATED_CATALOG, { query: debouncedQuery });
+      return isKidsPreview ? filterKidsSafeItems(base) : base;
     }
     return [];
-  }, [activeSection, watchlist, catalogItems, debouncedQuery]);
+  }, [activeSection, watchlist, catalogItems, debouncedQuery, isKidsPreview]);
 
   const showGridSection =
     activeSection === 'watchlist' || debouncedQuery.length > 0;
@@ -266,6 +288,7 @@ export function DevCatalogPreview() {
             isSaved={watchlistKeys.has(getMediaKey(selectedMedia))}
             watchlistKeys={watchlistKeys}
             addons={ensureDefaultMemberAddons(installedAddons)}
+            isKids={isKidsPreview}
             devMode
             onOpenSettings={() => setSettingsOpen(true)}
             onSelectMedia={handleOpenMedia}
@@ -284,6 +307,7 @@ export function DevCatalogPreview() {
           <PlatformShowcaseView
             platform={selectedPlatformConfig}
             watchlistKeys={watchlistKeys}
+            isKids={isKidsPreview}
             onSelectMedia={handleOpenMedia}
             onToggleWatchlist={toggleWatchlist}
             onBack={() => setSelectedPlatform(null)}
@@ -294,6 +318,7 @@ export function DevCatalogPreview() {
               <FeaturedSpotlight
                 items={catalogItems.slice(0, 5)}
                 watchlistKeys={watchlistKeys}
+                isKids={isKidsPreview}
                 onWatch={handleOpenMedia}
                 onToggleWatchlist={toggleWatchlist}
               />
@@ -312,7 +337,7 @@ export function DevCatalogPreview() {
 
             {(activeSection === 'home' || activeSection === 'trending') &&
               debouncedQuery.length === 0 && (
-                <TopTenSection onSelect={handleOpenMedia} />
+                <TopTenSection isKids={isKidsPreview} onSelect={handleOpenMedia} />
               )}
 
             {activeSection === 'home' && debouncedQuery.length === 0 && (
@@ -326,6 +351,7 @@ export function DevCatalogPreview() {
                 scope={categoryScope}
                 tasteProfile={tasteProfile}
                 watchlistKeys={watchlistKeys}
+                isKids={isKidsPreview}
                 onSelectMedia={handleOpenMedia}
                 onMoreInfo={(item) => setInfoModalItem(item)}
                 onToggleWatchlist={toggleWatchlist}

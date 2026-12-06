@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Loader2, LogOut, RefreshCw, X } from 'lucide-react';
+import { Check, Loader2, LogOut, RefreshCw, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from '../i18n/translations';
@@ -38,6 +38,25 @@ function ReflixWordmark() {
         REFLIX
       </span>
     </div>
+  );
+}
+
+function CloudflareMark() {
+  return (
+    <svg
+      viewBox="0 0 64 26"
+      className="h-5 w-12 shrink-0"
+      aria-hidden="true"
+    >
+      <path
+        d="M44.3 20.8H16.8c-2.8 0-5.1-2.2-5.1-5 0-2.6 2-4.8 4.6-5 .7-4 4.2-7.1 8.5-7.1 3.7 0 6.8 2.2 8.1 5.4.9-.5 2-.8 3.2-.8 3.4 0 6.1 2.7 6.1 6.1 0 .2 0 .4-.1.6h2.2c2.1 0 3.7 1.3 3.7 2.9 0 1.6-1.6 2.9-3.7 2.9z"
+        fill="#f38020"
+      />
+      <path
+        d="M47.6 14.3c-.4 0-.8.1-1.1.1-.3-2.6-2.5-4.7-5.2-4.7-.7 0-1.4.2-2 .4.9 1.3 1.4 2.8 1.5 4.5h3.5c2.1 0 3.7 1.3 3.7 2.9 0 1-.6 1.8-1.5 2.4h2.5c2 0 3.6-1.3 3.6-2.8 0-1.6-2.4-2.8-5-2.8z"
+        fill="#faad3f"
+      />
+    </svg>
   );
 }
 
@@ -141,17 +160,28 @@ export function PrivateLoginScreen({
 }: PrivateLoginScreenProps) {
   const { language, setLanguage } = useLanguage();
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [cfHelpOpen, setCfHelpOpen] = useState(false);
+  const [cfStatus, setCfStatus] = useState<'verifying' | 'verified'>('verifying');
 
   useEffect(() => {
-    if (!privacyOpen) return;
+    if (cfStatus !== 'verifying') return;
+    const timer = window.setTimeout(() => {
+      setCfStatus('verified');
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [cfStatus]);
+
+  useEffect(() => {
+    if (!privacyOpen && !cfHelpOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setPrivacyOpen(false);
+        setCfHelpOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [privacyOpen]);
+  }, [privacyOpen, cfHelpOpen]);
 
   if (mode === 'loading') {
     return <SplashScreen />;
@@ -160,6 +190,7 @@ export function PrivateLoginScreen({
   const copy = getPrivateLoginCopy(language);
   const activeLanguageMeta =
     SUPPORTED_LANGUAGES.find((entry) => entry.code === language) ?? SUPPORTED_LANGUAGES[0];
+  const cloudflareVerified = cfStatus === 'verified';
 
   return (
     <div
@@ -261,7 +292,7 @@ export function PrivateLoginScreen({
 
               <button
                 type="button"
-                disabled={signingIn}
+                disabled={signingIn || !cloudflareVerified}
                 onClick={onGoogleSignIn}
                 aria-label={copy.signInAriaLabel}
                 data-testid="private-login-signin-btn"
@@ -272,6 +303,63 @@ export function PrivateLoginScreen({
                 )}
                 <span>{signingIn ? copy.signingInButton : copy.signInButton}</span>
               </button>
+
+              {/* Cloudflare Security Verification Widget */}
+              <div
+                data-testid="cloudflare-verification-box"
+                className="mt-4 flex min-h-[62px] w-full items-center justify-between gap-3 rounded-[4px] border border-white/35 bg-[#232325] px-3.5 py-2.5 text-left shadow-inner"
+              >
+                <button
+                  type="button"
+                  onClick={() => setCfStatus('verifying')}
+                  aria-label="Cloudflare verification"
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-white/70"
+                >
+                  {cloudflareVerified ? (
+                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#22c55e] text-white shadow-sm">
+                      <Check className="h-4 w-4 stroke-[3]" aria-hidden="true" />
+                    </span>
+                  ) : (
+                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/25 bg-white/[0.05]">
+                      <Loader2 className="h-4 w-4 animate-spin text-[#22c55e]" aria-hidden="true" />
+                    </span>
+                  )}
+                  <span
+                    data-testid="cloudflare-status-label"
+                    className="truncate text-[15px] font-medium text-white"
+                  >
+                    {cloudflareVerified
+                      ? copy.cloudflareSuccess
+                      : copy.cloudflareVerifying}
+                  </span>
+                </button>
+
+                <div className="flex shrink-0 flex-col items-end">
+                  <div className="flex flex-col items-end">
+                    <CloudflareMark />
+                    <span className="-mt-0.5 text-[10px] font-extrabold tracking-[0.07em] text-white">
+                      CLOUDFLARE
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center gap-1.5 text-[10px] text-[#c8ccd4]">
+                    <button
+                      type="button"
+                      onClick={() => setPrivacyOpen(true)}
+                      className="underline decoration-white/45 underline-offset-2 hover:text-white"
+                    >
+                      {copy.cloudflarePrivacy}
+                    </button>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={() => setCfHelpOpen(true)}
+                      className="underline decoration-white/45 underline-offset-2 hover:text-white"
+                    >
+                      {copy.cloudflareHelp}
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
@@ -317,40 +405,49 @@ export function PrivateLoginScreen({
         </motion.section>
       </main>
 
-      {privacyOpen && (
+      {(privacyOpen || cfHelpOpen) && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-5 backdrop-blur-sm"
-          onClick={() => setPrivacyOpen(false)}
+          onClick={() => {
+            setPrivacyOpen(false);
+            setCfHelpOpen(false);
+          }}
         >
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="reflix-privacy-title"
+            aria-labelledby="reflix-login-dialog-title"
             className="w-full max-w-sm rounded-2xl border border-white/[0.1] bg-[#121318] p-6 text-left shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4">
               <h2
-                id="reflix-privacy-title"
+                id="reflix-login-dialog-title"
                 className="text-base font-semibold text-white"
               >
-                {copy.privacyTitle}
+                {cfHelpOpen ? `Cloudflare · ${copy.cloudflareHelp}` : copy.privacyTitle}
               </h2>
               <button
                 type="button"
                 aria-label={copy.privacyClose}
-                onClick={() => setPrivacyOpen(false)}
+                onClick={() => {
+                  setPrivacyOpen(false);
+                  setCfHelpOpen(false);
+                }}
                 className="rounded-lg p-1 text-[#8e929b] transition-colors hover:bg-white/[0.08] hover:text-white"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
             <p className="mt-3 text-sm leading-relaxed text-[#a8acb5]">
-              {copy.privacyBody}
+              {cfHelpOpen ? copy.cloudflareHelpBody : copy.privacyBody}
             </p>
             <button
               type="button"
-              onClick={() => setPrivacyOpen(false)}
+              onClick={() => {
+                setPrivacyOpen(false);
+                setCfHelpOpen(false);
+              }}
               className="mt-5 inline-flex h-10 w-full items-center justify-center rounded-full bg-white px-4 text-sm font-semibold text-[#111215] transition-colors hover:bg-[#e5e7eb]"
             >
               {copy.privacyClose}

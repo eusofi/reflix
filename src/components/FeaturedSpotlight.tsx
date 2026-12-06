@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Bookmark, Check, Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { MediaItem } from '../types/media';
+import { filterKidsSafeItems } from '../utils/kidsFilter';
 import { getMediaKey } from '../utils/media';
 import { useResolvedTitleLogo } from '../utils/titleLogoCache';
 import {
@@ -15,6 +16,7 @@ interface FeaturedSpotlightProps {
   items: MediaItem[];
   watchlistKeys: Set<string>;
   autoplayPreviews?: boolean;
+  isKids?: boolean;
   onWatch: (item: MediaItem) => void;
   onToggleWatchlist: (item: MediaItem) => void;
 }
@@ -32,12 +34,19 @@ export function FeaturedSpotlight({
   items,
   watchlistKeys,
   autoplayPreviews = true,
+  isKids = false,
   onWatch,
   onToggleWatchlist,
 }: FeaturedSpotlightProps) {
   const { language, t } = useLanguage();
+  const safeSeedItems = useMemo(
+    () => (isKids ? filterKidsSafeItems(items) : items),
+    [items, isKids]
+  );
   const [topCandidates, setTopCandidates] = useState<MediaItem[]>(() =>
-    shuffleWithRandomSeed(items.slice(0, Math.min(items.length, 10)))
+    shuffleWithRandomSeed(
+      (isKids ? filterKidsSafeItems(items) : items).slice(0, Math.min(items.length, 10))
+    )
   );
   const [candidateIndex, setCandidateIndex] = useState(0);
   const [trailerStream, setTrailerStream] = useState<DirectTrailerStream | null>(
@@ -55,20 +64,37 @@ export function FeaturedSpotlight({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const pickedSeedKeyRef = useRef<string | null>(null);
+  const prevIsKidsRef = useRef<boolean>(isKids);
 
-  // Fetch Top 10 / Most Watched pool once per language and seed a random order
+  useEffect(() => {
+    if (prevIsKidsRef.current !== isKids) {
+      prevIsKidsRef.current = isKids;
+      pickedSeedKeyRef.current = null;
+      const nextSeed = shuffleWithRandomSeed(
+        safeSeedItems.slice(0, Math.min(safeSeedItems.length, 10))
+      );
+      if (nextSeed[0]) {
+        pickedSeedKeyRef.current = getMediaKey(nextSeed[0]);
+      }
+      setTopCandidates(nextSeed);
+      setCandidateIndex(0);
+    }
+  }, [isKids, safeSeedItems]);
+
+  // Fetch Top 10 / Most Watched pool once per language & kids mode and seed a random order
   useEffect(() => {
     let active = true;
 
-    fetch(`/api/top10?type=all&lang=${encodeURIComponent(language)}`)
+    fetch(`/api/top10?type=all&lang=${encodeURIComponent(language)}${isKids ? '&kids=1' : ''}`)
       .then((res) =>
         res.ok ? (res.json() as Promise<{ items?: MediaItem[] }>) : null
       )
       .then((data) => {
         if (!active) return;
-        const pool = (data?.items ?? []).filter((entry) =>
+        const rawPool = (data?.items ?? []).filter((entry) =>
           Boolean(entry?.id && (entry.backdropUrl || entry.posterUrl))
         );
+        const pool = isKids ? filterKidsSafeItems(rawPool) : rawPool;
         if (pool.length === 0) return;
 
         // Preserve chosen primary item if already picked across language switches
@@ -99,13 +125,13 @@ export function FeaturedSpotlight({
     return () => {
       active = false;
     };
-  }, [language]);
+  }, [language, isKids]);
 
   // Populate initial pool if items arrived after mount
   useEffect(() => {
-    if (topCandidates.length === 0 && items.length > 0) {
+    if (topCandidates.length === 0 && safeSeedItems.length > 0) {
       const pool = shuffleWithRandomSeed(
-        items.slice(0, Math.min(items.length, 10))
+        safeSeedItems.slice(0, Math.min(safeSeedItems.length, 10))
       );
       if (pool[0]) {
         pickedSeedKeyRef.current = getMediaKey(pool[0]);
@@ -113,9 +139,9 @@ export function FeaturedSpotlight({
       setTopCandidates(pool);
       setCandidateIndex(0);
     }
-  }, [topCandidates.length, items]);
+  }, [topCandidates.length, safeSeedItems]);
 
-  const current = topCandidates[candidateIndex] ?? topCandidates[0] ?? items[0] ?? null;
+  const current = topCandidates[candidateIndex] ?? topCandidates[0] ?? safeSeedItems[0] ?? null;
   const currentId = current?.id;
   const currentType = current?.mediaType;
   const currentTitle = current?.title;

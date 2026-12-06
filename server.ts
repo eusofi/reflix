@@ -77,6 +77,11 @@ import {
   isM3u8Response,
   rewriteM3u8PlaylistUrls,
 } from './src/utils/streamPlayback';
+import {
+  KIDS_HIDDEN_CATEGORY_IDS,
+  filterKidsCategoryShelves,
+  filterKidsSafeItems,
+} from './src/utils/kidsFilter';
 import { resolveTmdbAuthConfig } from './src/utils/tmdbAuth';
 import type {
   CastMember,
@@ -145,6 +150,7 @@ async function fetchTmdb<T>(
 
 interface TmdbRawItem {
   id: number;
+  adult?: boolean;
   media_type?: string;
   title?: string;
   name?: string;
@@ -396,6 +402,7 @@ function mapTmdbItem(
 
   return {
     id: raw.id,
+    adult: raw.adult,
     mediaType,
     imdbId: raw.external_ids?.imdb_id || undefined,
     title,
@@ -506,7 +513,8 @@ async function startServer() {
     const lang = normalizeLanguageCode(
       typeof req.query.lang === 'string' ? req.query.lang : undefined
     );
-    const cacheKey = `${scope}:${lang}`;
+    const isKids = req.query.kids === '1' || req.query.kids === 'true';
+    const cacheKey = `${scope}:${lang}:${isKids ? 'kids' : 'std'}`;
     const cached = categoriesCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return res.json({
@@ -516,34 +524,66 @@ async function startServer() {
       });
     }
 
-    const seedShelves = buildSeedCategoryShelves(scope);
+    const seedShelves = buildSeedCategoryShelves(scope, CURATED_CATALOG, isKids);
 
     if (hasTmdbConfig()) {
       try {
         interface TmdbListResponse {
           results: TmdbRawItem[];
         }
-        const configs = getCategoriesForScope(scope);
+        const rawConfigs = getCategoriesForScope(scope);
+        const configs = isKids
+          ? rawConfigs.filter((cat) => !KIDS_HIDDEN_CATEGORY_IDS.has(cat.id))
+          : rawConfigs;
 
         const fetchDiscoverCandidates = async (
           mediaType: 'movie' | 'tv',
           params: Record<string, string | number>
         ): Promise<MediaItem[]> => {
+          const kidsParams: Record<string, string | number> = isKids
+            ? mediaType === 'movie'
+              ? {
+                  include_adult: 'false',
+                  certification_country: 'US',
+                  'certification.lte': 'PG',
+                  without_genres: '27,80,53,10752',
+                }
+              : {
+                  include_adult: 'false',
+                  without_genres: '27,80,53,10752,10763,10764,10767,10768',
+                }
+            : {};
+
+          const mergedParams = { ...params, ...kidsParams };
+          if (isKids && mediaType === 'tv') {
+            const baseGenres = String(params.with_genres || '');
+            mergedParams.with_genres = baseGenres
+              ? `${baseGenres},16|10751|10762`
+              : '16|10751|10762';
+          }
+          if (isKids && mediaType === 'movie') {
+            const baseGenres = String(params.with_genres || '');
+            mergedParams.with_genres = baseGenres
+              ? `${baseGenres},16|10751`
+              : '16|10751';
+          }
+
           const [p1, p2] = await Promise.all([
             fetchTmdb<TmdbListResponse>(
               `/discover/${mediaType}`,
-              { ...params, page: 1 },
+              { ...mergedParams, page: 1 },
               lang
             ).catch(() => ({ results: [] })),
             fetchTmdb<TmdbListResponse>(
               `/discover/${mediaType}`,
-              { ...params, page: 2 },
+              { ...mergedParams, page: 2 },
               lang
             ).catch(() => ({ results: [] })),
           ]);
-          return [...p1.results, ...p2.results]
+          const mapped = [...p1.results, ...p2.results]
             .filter((r) => Boolean(r?.id && r.poster_path))
-            .map((r) => mapTmdbItem(r, mediaType));
+            .map((r) => mapTmdbItem(r, mediaType, lang));
+          return isKids ? filterKidsSafeItems(mapped) : mapped;
         };
 
         const fetchCuratedIds = async (
@@ -557,9 +597,10 @@ async function startServer() {
               )
             )
           );
-          return settled
+          const mapped = settled
             .filter((r): r is TmdbRawItem => Boolean(r?.id && r.poster_path))
             .map((r) => mapTmdbItem(r, mediaType, lang));
+          return isKids ? filterKidsSafeItems(mapped) : mapped;
         };
 
         const rawShelves: CategoryShelfData[] = await Promise.all(
@@ -620,7 +661,7 @@ async function startServer() {
             if (scope === 'movie' || (supportsMovies && !supportsTv)) {
               const mapped = await fetchDiscoverCandidates('movie', {
                 with_genres: cat.movieGenreExpr,
-                'vote_count.gte': 120,
+                'vote_count.gte': isKids ? 40 : 120,
                 sort_by: movieSort,
                 ...extra,
               });
@@ -635,7 +676,7 @@ async function startServer() {
               const mapped = await fetchDiscoverCandidates('tv', {
                 with_genres: cat.tvGenreExpr,
                 without_genres: '10763,10764,10767',
-                'vote_count.gte': 100,
+                'vote_count.gte': isKids ? 25 : 100,
                 sort_by: tvSort,
                 ...extra,
               });
@@ -649,14 +690,14 @@ async function startServer() {
             const [movies, tv] = await Promise.all([
               fetchDiscoverCandidates('movie', {
                 with_genres: cat.movieGenreExpr,
-                'vote_count.gte': 120,
+                'vote_count.gte': isKids ? 40 : 120,
                 sort_by: movieSort,
                 ...extra,
               }),
               fetchDiscoverCandidates('tv', {
                 with_genres: cat.tvGenreExpr,
                 without_genres: '10763,10764,10767',
-                'vote_count.gte': 100,
+                'vote_count.gte': isKids ? 25 : 100,
                 sort_by: tvSort,
                 ...extra,
               }),
@@ -671,7 +712,10 @@ async function startServer() {
           })
         );
 
-        const nonEmpty = deduplicateCategoryShelves(rawShelves, 16, 8);
+        const deduped = deduplicateCategoryShelves(rawShelves, 16, isKids ? 3 : 8);
+        const nonEmpty = isKids
+          ? filterKidsCategoryShelves(deduped, CURATED_CATALOG)
+          : deduped;
         if (nonEmpty.length > 0) {
           categoriesCache.set(cacheKey, {
             expiresAt: Date.now() + 10 * 60 * 1000,
@@ -708,6 +752,7 @@ async function startServer() {
     const lang = normalizeLanguageCode(
       typeof req.query.lang === 'string' ? req.query.lang : undefined
     );
+    const isKids = req.query.kids === '1' || req.query.kids === 'true';
     const genreList = String(req.query.genres || '')
       .split(',')
       .map((g) => Number(g.trim()))
@@ -726,7 +771,7 @@ async function startServer() {
       Math.max(8, Number(req.query.limit || 24) || 24)
     );
     const genresKey = genreList.join('|');
-    const cacheKey = `${scope}:${lang}:${genresKey || 'trending'}`;
+    const cacheKey = `${scope}:${lang}:${genresKey || 'trending'}:${isKids ? 'kids' : 'std'}`;
     const cached = recommendationsCache.get(cacheKey);
 
     if (cached && cached.expiresAt > Date.now()) {
@@ -749,7 +794,63 @@ async function startServer() {
         }
 
         let candidates: MediaItem[] = [];
-        if (genreList.length > 0) {
+        if (isKids) {
+          const kidsMovieParams: Record<string, string | number> = {
+            include_adult: 'false',
+            certification_country: 'US',
+            'certification.lte': 'PG',
+            with_genres: '16|10751',
+            without_genres: '27,80,53,10752',
+            'vote_count.gte': 60,
+            sort_by: 'popularity.desc',
+            page: 1,
+          };
+          const kidsTvParams: Record<string, string | number> = {
+            include_adult: 'false',
+            with_genres: '16|10751|10762',
+            without_genres: '27,80,53,10752,10763,10764,10767,10768',
+            'vote_count.gte': 30,
+            sort_by: 'popularity.desc',
+            page: 1,
+          };
+          if (scope === 'movie') {
+            const [p1, p2] = await Promise.all([
+              fetchTmdb<TmdbListResponse>('/discover/movie', kidsMovieParams, lang).catch(() => ({ results: [] })),
+              fetchTmdb<TmdbListResponse>('/discover/movie', { ...kidsMovieParams, page: 2 }, lang).catch(() => ({ results: [] })),
+            ]);
+            candidates = filterKidsSafeItems(
+              [...p1.results, ...p2.results]
+                .filter((r) => Boolean(r?.id && (r.backdrop_path || r.poster_path)))
+                .map((r) => mapTmdbItem(r, 'movie', lang))
+            );
+          } else if (scope === 'tv') {
+            const [p1, p2] = await Promise.all([
+              fetchTmdb<TmdbListResponse>('/discover/tv', kidsTvParams, lang).catch(() => ({ results: [] })),
+              fetchTmdb<TmdbListResponse>('/discover/tv', { ...kidsTvParams, page: 2 }, lang).catch(() => ({ results: [] })),
+            ]);
+            candidates = filterKidsSafeItems(
+              [...p1.results, ...p2.results]
+                .filter((r) => Boolean(r?.id && (r.backdrop_path || r.poster_path)))
+                .map((r) => mapTmdbItem(r, 'tv', lang))
+            );
+          } else {
+            const [mRes, tRes] = await Promise.all([
+              fetchTmdb<TmdbListResponse>('/discover/movie', kidsMovieParams, lang).catch(() => ({ results: [] })),
+              fetchTmdb<TmdbListResponse>('/discover/tv', kidsTvParams, lang).catch(() => ({ results: [] })),
+            ]);
+            const movies = filterKidsSafeItems(
+              mRes.results
+                .filter((r) => Boolean(r?.id && (r.backdrop_path || r.poster_path)))
+                .map((r) => mapTmdbItem(r, 'movie', lang))
+            );
+            const tvs = filterKidsSafeItems(
+              tRes.results
+                .filter((r) => Boolean(r?.id && (r.backdrop_path || r.poster_path)))
+                .map((r) => mapTmdbItem(r, 'tv', lang))
+            );
+            candidates = interleaveMediaLists(movies, tvs, 32);
+          }
+        } else if (genreList.length > 0) {
           const mapTvGenre = (id: number) =>
             id === 28 || id === 12 ? 10759 : id === 878 || id === 14 ? 10765 : id;
           const primaryMovieGenre = String(genreList[0]);
@@ -870,6 +971,10 @@ async function startServer() {
             .map((r) => mapTmdbItem(r, fallbackType, lang));
         }
 
+        if (isKids) {
+          candidates = filterKidsSafeItems(candidates);
+        }
+
         if (candidates.length > 0) {
           const enriched = await enrichLogos(candidates, candidates.length, lang);
           recommendationsCache.set(cacheKey, {
@@ -895,8 +1000,9 @@ async function startServer() {
     genreList.forEach((gid, idx) => {
       seedProfile.genreScores[String(gid)] = (genreList.length - idx) * 6;
     });
+    const fallbackPool = isKids ? filterKidsSafeItems(CURATED_CATALOG) : CURATED_CATALOG;
     const fallbackItems = buildSeedRecommendations(
-      CURATED_CATALOG,
+      fallbackPool,
       seedProfile,
       scope,
       requestedLimit
@@ -913,6 +1019,7 @@ async function startServer() {
     const query = String(req.query.query || '').trim();
     const genreParam = Number(req.query.genre || 0);
     const page = Math.max(1, Number(req.query.page || 1));
+    const isKids = req.query.kids === '1' || req.query.kids === 'true';
     const lang = normalizeLanguageCode(
       typeof req.query.lang === 'string' ? req.query.lang : undefined
     );
@@ -937,10 +1044,10 @@ async function startServer() {
 
           const data = await fetchTmdb<TmdbListResponse>(
             endpoint,
-            { query, page },
+            { query, page, ...(isKids ? { include_adult: 'false' } : {}) },
             lang
           );
-          const items = data.results
+          const rawMapped = data.results
             .filter(
               (r) =>
                 Boolean(r.id) &&
@@ -948,7 +1055,8 @@ async function startServer() {
                   r.media_type === 'tv' ||
                   fallbackType !== undefined)
             )
-            .map((r) => mapTmdbItem(r, fallbackType));
+            .map((r) => mapTmdbItem(r, fallbackType, lang));
+          const items = isKids ? filterKidsSafeItems(rawMapped) : rawMapped;
 
           return res.json({
             items,
@@ -956,6 +1064,113 @@ async function startServer() {
             totalPages: Math.min(data.total_pages || 1, 20),
             source: 'tmdb',
           });
+        }
+
+        if (isKids) {
+          if (category === 'movie') {
+            const data = await fetchTmdb<TmdbListResponse>(
+              '/discover/movie',
+              {
+                include_adult: 'false',
+                certification_country: 'US',
+                'certification.lte': 'PG',
+                with_genres: genreParam > 0 ? `${genreParam},16|10751` : '16|10751',
+                without_genres: '27,80,53,10752',
+                sort_by: 'popularity.desc',
+                page,
+              },
+              lang
+            );
+            const items = filterKidsSafeItems(
+              data.results.map((r) => mapTmdbItem(r, 'movie', lang))
+            );
+            return res.json({
+              items:
+                items.length > 0
+                  ? items
+                  : filterKidsSafeItems(CURATED_CATALOG).filter((m) => m.mediaType === 'movie'),
+              page: data.page || 1,
+              totalPages: Math.min(data.total_pages || 1, 20),
+              source: items.length > 0 ? 'tmdb' : 'curated',
+            });
+          }
+
+          if (category === 'tv') {
+            const data = await fetchTmdb<TmdbListResponse>(
+              '/discover/tv',
+              {
+                include_adult: 'false',
+                with_genres: genreParam > 0 ? `${genreParam},16|10751|10762` : '16|10751|10762',
+                without_genres: '27,80,53,10752,10763,10764,10767,10768',
+                sort_by: 'popularity.desc',
+                page,
+              },
+              lang
+            );
+            const items = filterKidsSafeItems(
+              data.results.map((r) => mapTmdbItem(r, 'tv', lang))
+            );
+            return res.json({
+              items:
+                items.length > 0
+                  ? items
+                  : filterKidsSafeItems(CURATED_CATALOG).filter((m) => m.mediaType === 'tv'),
+              page: data.page || 1,
+              totalPages: Math.min(data.total_pages || 1, 20),
+              source: items.length > 0 ? 'tmdb' : 'curated',
+            });
+          }
+
+          const [moviesRes, tvRes] = await Promise.all([
+            fetchTmdb<TmdbListResponse>(
+              '/discover/movie',
+              {
+                include_adult: 'false',
+                certification_country: 'US',
+                'certification.lte': 'PG',
+                with_genres: genreParam > 0 ? `${genreParam},16|10751` : '16|10751',
+                without_genres: '27,80,53,10752',
+                'vote_count.gte': 60,
+                sort_by: 'popularity.desc',
+                page,
+              },
+              lang
+            ).catch(() => ({ results: [], page: 1, total_pages: 1 })),
+            fetchTmdb<TmdbListResponse>(
+              '/discover/tv',
+              {
+                include_adult: 'false',
+                with_genres: genreParam > 0 ? `${genreParam},16|10751|10762` : '16|10751|10762',
+                without_genres: '27,80,53,10752,10763,10764,10767,10768',
+                'vote_count.gte': 30,
+                sort_by: 'popularity.desc',
+                page,
+              },
+              lang
+            ).catch(() => ({ results: [], page: 1, total_pages: 1 })),
+          ]);
+
+          const safeMovies = filterKidsSafeItems(
+            moviesRes.results.map((r) => mapTmdbItem(r, 'movie', lang))
+          );
+          const safeTv = filterKidsSafeItems(
+            tvRes.results.map((r) => mapTmdbItem(r, 'tv', lang))
+          );
+          let items = interleaveMediaLists(safeMovies, safeTv, 24);
+          if (items.length > 0 && page === 1) {
+            items = await enrichLogos(items, Math.min(10, items.length), lang);
+          }
+          if (items.length > 0) {
+            return res.json({
+              items,
+              page,
+              totalPages: Math.min(
+                Math.max(moviesRes.total_pages || 1, tvRes.total_pages || 1),
+                20
+              ),
+              source: 'tmdb',
+            });
+          }
         }
 
         if (genreParam > 0) {
@@ -1069,7 +1284,10 @@ async function startServer() {
     const mediaTypeFilter =
       category === 'movie' ? 'movie' : category === 'tv' ? 'tv' : 'all';
 
-    let items = filterMediaCatalog(CURATED_CATALOG, {
+    const curatedPool = isKids
+      ? filterKidsSafeItems(CURATED_CATALOG)
+      : CURATED_CATALOG;
+    let items = filterMediaCatalog(curatedPool, {
       mediaType: mediaTypeFilter,
       genreId: genreParam > 0 ? genreParam : null,
       query,
@@ -1091,6 +1309,7 @@ async function startServer() {
     const rawType = String(req.query.type || 'all');
     const type =
       rawType === 'movie' || rawType === 'tv' ? rawType : 'all';
+    const isKids = req.query.kids === '1' || req.query.kids === 'true';
     const lang = normalizeLanguageCode(
       typeof req.query.lang === 'string' ? req.query.lang : undefined
     );
@@ -1100,44 +1319,125 @@ async function startServer() {
         interface TmdbListResponse {
           results: TmdbRawItem[];
         }
-        const data = await fetchTmdb<TmdbListResponse>(
-          `/trending/${type}/day`,
-          { page: 1 },
-          lang
-        );
-        const fallbackType: MediaType | undefined =
-          type === 'movie' ? 'movie' : type === 'tv' ? 'tv' : undefined;
+        let rawItems: MediaItem[] = [];
 
-        const rawItems = data.results
-          .filter(
-            (r) =>
-              Boolean(r.id) &&
-              (r.media_type === 'movie' ||
-                r.media_type === 'tv' ||
-                fallbackType !== undefined)
-          )
-          .slice(0, 10)
-          .map((r) => mapTmdbItem(r, fallbackType, lang));
+        if (isKids) {
+          if (type === 'movie') {
+            const d = await fetchTmdb<TmdbListResponse>(
+              '/discover/movie',
+              {
+                include_adult: 'false',
+                certification_country: 'US',
+                'certification.lte': 'PG',
+                with_genres: '16|10751',
+                without_genres: '27,80,53,10752',
+                'vote_count.gte': 100,
+                sort_by: 'popularity.desc',
+                page: 1,
+              },
+              lang
+            );
+            rawItems = filterKidsSafeItems(
+              d.results.map((r) => mapTmdbItem(r, 'movie', lang))
+            ).slice(0, 10);
+          } else if (type === 'tv') {
+            const d = await fetchTmdb<TmdbListResponse>(
+              '/discover/tv',
+              {
+                include_adult: 'false',
+                with_genres: '16|10751|10762',
+                without_genres: '27,80,53,10752,10763,10764,10767,10768',
+                'vote_count.gte': 40,
+                sort_by: 'popularity.desc',
+                page: 1,
+              },
+              lang
+            );
+            rawItems = filterKidsSafeItems(
+              d.results.map((r) => mapTmdbItem(r, 'tv', lang))
+            ).slice(0, 10);
+          } else {
+            const [dm, dt] = await Promise.all([
+              fetchTmdb<TmdbListResponse>(
+                '/discover/movie',
+                {
+                  include_adult: 'false',
+                  certification_country: 'US',
+                  'certification.lte': 'PG',
+                  with_genres: '16|10751',
+                  without_genres: '27,80,53,10752',
+                  'vote_count.gte': 100,
+                  sort_by: 'popularity.desc',
+                  page: 1,
+                },
+                lang
+              ).catch(() => ({ results: [] })),
+              fetchTmdb<TmdbListResponse>(
+                '/discover/tv',
+                {
+                  include_adult: 'false',
+                  with_genres: '16|10751|10762',
+                  without_genres: '27,80,53,10752,10763,10764,10767,10768',
+                  'vote_count.gte': 40,
+                  sort_by: 'popularity.desc',
+                  page: 1,
+                },
+                lang
+              ).catch(() => ({ results: [] })),
+            ]);
+            const mSafe = filterKidsSafeItems(
+              dm.results.map((r) => mapTmdbItem(r, 'movie', lang))
+            );
+            const tSafe = filterKidsSafeItems(
+              dt.results.map((r) => mapTmdbItem(r, 'tv', lang))
+            );
+            rawItems = interleaveMediaLists(mSafe, tSafe, 10).slice(0, 10);
+          }
+        } else {
+          const data = await fetchTmdb<TmdbListResponse>(
+            `/trending/${type}/day`,
+            { page: 1 },
+            lang
+          );
+          const fallbackType: MediaType | undefined =
+            type === 'movie' ? 'movie' : type === 'tv' ? 'tv' : undefined;
 
-        const enriched = await enrichLogos(rawItems, 10, lang);
-        const items = enriched.map((item) => ({
-          ...item,
-          backdropUrl: upgradeTmdbBackdropToOriginal(item.backdropUrl),
-        }));
+          rawItems = data.results
+            .filter(
+              (r) =>
+                Boolean(r.id) &&
+                (r.media_type === 'movie' ||
+                  r.media_type === 'tv' ||
+                  fallbackType !== undefined)
+            )
+            .slice(0, 10)
+            .map((r) => mapTmdbItem(r, fallbackType, lang));
+        }
 
-        return res.json({
-          items,
-          source: 'tmdb',
-        });
+        if (rawItems.length > 0) {
+          const enriched = await enrichLogos(rawItems, rawItems.length, lang);
+          const items = enriched.map((item) => ({
+            ...item,
+            backdropUrl: upgradeTmdbBackdropToOriginal(item.backdropUrl),
+          }));
+
+          return res.json({
+            items,
+            source: 'tmdb',
+          });
+        }
       } catch (err) {
         console.warn('TMDB top10 failed, using curated fallback:', err);
       }
     }
 
+    const baseCurated = isKids
+      ? filterKidsSafeItems(CURATED_CATALOG)
+      : CURATED_CATALOG;
     const filtered =
       type === 'all'
-        ? CURATED_CATALOG
-        : CURATED_CATALOG.filter((item) => item.mediaType === type);
+        ? baseCurated
+        : baseCurated.filter((item) => item.mediaType === type);
     const items = [...filtered]
       .sort((a, b) => b.voteAverage - a.voteAverage)
       .slice(0, 10)
@@ -1214,11 +1514,29 @@ async function startServer() {
     if (!config) {
       return res.status(404).json({ error: 'Plataforma não encontrada' });
     }
+    const isKids = req.query.kids === '1' || req.query.kids === 'true';
     const lang = normalizeLanguageCode(
       typeof req.query.lang === 'string' ? req.query.lang : undefined
     );
 
-    const seedSections = splitSeedIntoPlatformSections(config.slug);
+    const rawSeedSections = splitSeedIntoPlatformSections(config.slug);
+    const kidsSeedFallback = filterKidsSafeItems(CURATED_CATALOG);
+    const seedSections = isKids
+      ? {
+          originals:
+            filterKidsSafeItems(rawSeedSections.originals).length > 0
+              ? filterKidsSafeItems(rawSeedSections.originals)
+              : kidsSeedFallback.filter((m) => m.mediaType === 'tv'),
+          highlights:
+            filterKidsSafeItems(rawSeedSections.highlights).length > 0
+              ? filterKidsSafeItems(rawSeedSections.highlights)
+              : kidsSeedFallback.filter((m) => m.mediaType === 'movie'),
+          explore:
+            filterKidsSafeItems(rawSeedSections.explore).length > 0
+              ? filterKidsSafeItems(rawSeedSections.explore)
+              : kidsSeedFallback,
+        }
+      : rawSeedSections;
 
     if (hasTmdbConfig()) {
       try {
@@ -1232,8 +1550,13 @@ async function startServer() {
               '/discover/tv',
               {
                 with_networks: config.tmdbNetworkIds,
-                without_genres: '10763,10764,10767',
-                'vote_count.gte': 120,
+                without_genres: isKids
+                  ? '27,80,53,10752,10763,10764,10767,10768'
+                  : '10763,10764,10767',
+                ...(isKids
+                  ? { include_adult: 'false', with_genres: '16|10751|10762' }
+                  : {}),
+                'vote_count.gte': isKids ? 25 : 120,
                 sort_by: 'popularity.desc',
                 page: 1,
               },
@@ -1244,7 +1567,16 @@ async function startServer() {
               {
                 with_watch_providers: config.tmdbWatchProviderId,
                 watch_region: config.watchRegion,
-                'vote_count.gte': 120,
+                ...(isKids
+                  ? {
+                      include_adult: 'false',
+                      certification_country: 'US',
+                      'certification.lte': 'PG',
+                      with_genres: '16|10751',
+                      without_genres: '27,80,53,10752',
+                    }
+                  : {}),
+                'vote_count.gte': isKids ? 30 : 120,
                 sort_by: 'popularity.desc',
                 page: 1,
               },
@@ -1255,8 +1587,13 @@ async function startServer() {
               {
                 with_watch_providers: config.tmdbWatchProviderId,
                 watch_region: config.watchRegion,
-                without_genres: '10763,10764,10767',
-                'vote_count.gte': 80,
+                without_genres: isKids
+                  ? '27,80,53,10752,10763,10764,10767,10768'
+                  : '10763,10764,10767',
+                ...(isKids
+                  ? { include_adult: 'false', with_genres: '16|10751|10762' }
+                  : {}),
+                'vote_count.gte': isKids ? 20 : 80,
                 sort_by: 'vote_average.desc',
                 page: 1,
               },
@@ -1272,7 +1609,8 @@ async function startServer() {
           const out: MediaItem[] = [];
           for (const row of rows) {
             if (!row?.id || !row.poster_path) continue;
-            const item = mapTmdbItem(row, forcedType);
+            const item = mapTmdbItem(row, forcedType, lang);
+            if (isKids && !filterKidsSafeItems([item]).length) continue;
             const key = getMediaKey(item);
             if (!seen.has(key)) {
               seen.add(key);
@@ -1286,12 +1624,14 @@ async function startServer() {
         const tmdbMovies = mapUnique(providerMoviesRes.results, 'movie');
         const tmdbMoreTv = mapUnique(providerTvRes.results, 'tv');
 
+        const minOrig = isKids ? 3 : 6;
+        const minHigh = isKids ? 2 : 4;
         const originals =
-          tmdbOriginals.length >= 6 ? tmdbOriginals.slice(0, 14) : seedSections.originals;
+          tmdbOriginals.length >= minOrig ? tmdbOriginals.slice(0, 14) : seedSections.originals;
         const highlights =
-          tmdbMovies.length >= 4
+          tmdbMovies.length >= minHigh
             ? tmdbMovies.slice(0, 14)
-            : tmdbMoreTv.length >= 4
+            : tmdbMoreTv.length >= minHigh
               ? tmdbMoreTv.slice(0, 14)
               : seedSections.highlights;
 
@@ -1333,6 +1673,7 @@ async function startServer() {
   app.get('/api/details/:type/:id', async (req, res) => {
     const type: MediaType = req.params.type === 'tv' ? 'tv' : 'movie';
     const id = Number(req.params.id);
+    const isKids = req.query.kids === '1' || req.query.kids === 'true';
     const lang = normalizeLanguageCode(
       typeof req.query.lang === 'string' ? req.query.lang : undefined
     );
@@ -1354,11 +1695,25 @@ async function startServer() {
             },
             lang
           ),
-          fetchTmdb<{ results?: TmdbRawItem[] }>(
-            '/trending/all/week',
-            { page: 1 },
-            lang
-          ).catch(() => ({ results: [] })),
+          isKids
+            ? fetchTmdb<{ results?: TmdbRawItem[] }>(
+                '/discover/movie',
+                {
+                  include_adult: 'false',
+                  certification_country: 'US',
+                  'certification.lte': 'PG',
+                  with_genres: '16|10751',
+                  without_genres: '27,80,53,10752',
+                  sort_by: 'popularity.desc',
+                  page: 1,
+                },
+                lang
+              ).catch(() => ({ results: [] }))
+            : fetchTmdb<{ results?: TmdbRawItem[] }>(
+                '/trending/all/week',
+                { page: 1 },
+                lang
+              ).catch(() => ({ results: [] })),
         ]);
         const mapped = mapTmdbItem(raw, type, lang);
         const rawVideos = (
@@ -1369,12 +1724,15 @@ async function startServer() {
           CURATED_TRAILER_KEYS[`${type}:${id}`] ??
           null;
 
-        const recCandidates = [
+        const recCandidatesRaw = [
           ...(raw.recommendations?.results ?? []),
           ...(raw.similar?.results ?? []),
         ]
           .filter((r) => Boolean(r?.id && (r.poster_path || r.backdrop_path)))
           .map((r) => mapTmdbItem(r, type, lang));
+        const recCandidates = isKids
+          ? filterKidsSafeItems(recCandidatesRaw)
+          : recCandidatesRaw;
 
         const seenRecs = new Set<string>([`${type}:${id}`]);
         const youMightAlsoLike: MediaItem[] = [];
@@ -1387,14 +1745,16 @@ async function startServer() {
           }
         }
 
-        const trendingNow: MediaItem[] = (trendingRes.results ?? [])
+        const trendingRaw = (trendingRes.results ?? [])
           .filter(
             (r) =>
               Boolean(r?.id && (r.poster_path || r.backdrop_path)) &&
-              (r.media_type === 'movie' || r.media_type === 'tv')
+              (isKids || r.media_type === 'movie' || r.media_type === 'tv')
           )
-          .slice(0, 12)
-          .map((r) => mapTmdbItem(r, undefined, lang));
+          .map((r) => mapTmdbItem(r, isKids ? 'movie' : undefined, lang));
+        const trendingNow: MediaItem[] = (
+          isKids ? filterKidsSafeItems(trendingRaw) : trendingRaw
+        ).slice(0, 12);
 
         return res.json({
           item: {
@@ -1418,7 +1778,10 @@ async function startServer() {
       return res.status(404).json({ error: 'Título não encontrado' });
     }
 
-    const curatedOthers = CURATED_CATALOG.filter(
+    const baseOthers = isKids
+      ? filterKidsSafeItems(CURATED_CATALOG)
+      : CURATED_CATALOG;
+    const curatedOthers = baseOthers.filter(
       (entry) => !(entry.id === id && entry.mediaType === type)
     );
     const sameTypeOrGenre = curatedOthers.filter(
@@ -1463,6 +1826,8 @@ async function startServer() {
             name?: string;
             overview?: string;
             runtime?: number | null;
+            still_path?: string | null;
+            vote_average?: number | null;
           }[];
         }>(`/tv/${id}/season/${season}`, {}, lang);
 
@@ -1471,6 +1836,11 @@ async function startServer() {
           name: ep.name || `Episódio ${ep.episode_number}`,
           overview: ep.overview || '',
           runtime: ep.runtime ?? null,
+          stillUrl: ep.still_path ? `${TMDB_IMAGE_POSTER}${ep.still_path}` : null,
+          voteAverage:
+            typeof ep.vote_average === 'number' && Number.isFinite(ep.vote_average)
+              ? ep.vote_average
+              : null,
         }));
 
         if (episodes.length > 0) {
@@ -1493,7 +1863,12 @@ async function startServer() {
 
     return res.json({
       seasonNumber: season,
-      episodes: buildFallbackEpisodes(season, episodeCount),
+      episodes: buildFallbackEpisodes(
+        season,
+        episodeCount,
+        show?.backdropUrl || show?.posterUrl || null,
+        show?.voteAverage ?? null
+      ),
       source: 'curated',
     });
   });
@@ -1619,6 +1994,56 @@ async function startServer() {
         return res.status(502).end();
       }
       res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.send(Buffer.from(arrayBuf));
+    } catch {
+      return res.status(502).end();
+    }
+  });
+
+  // Same-origin proxy for TMDB artwork thumbnails so client canvas can safely extract per-title theme colors without CORS tainting
+  app.get('/api/tmdb-thumb', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl) {
+      return res.status(400).end();
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return res.status(400).end();
+    }
+
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.hostname !== 'image.tmdb.org' ||
+      parsed.username ||
+      parsed.password ||
+      !parsed.pathname.startsWith('/t/p/') ||
+      !/\.(jpe?g|png|webp)$/i.test(parsed.pathname)
+    ) {
+      return res.status(400).end();
+    }
+
+    try {
+      const upstream = await fetch(parsed.toString(), {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!upstream.ok) {
+        return res.status(502).end();
+      }
+      const contentType = upstream.headers.get('content-type') || '';
+      if (!contentType.startsWith('image/')) {
+        return res.status(415).end();
+      }
+      const arrayBuf = await upstream.arrayBuffer();
+      if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > 4_000_000) {
+        return res.status(502).end();
+      }
+      res.setHeader('Content-Type', contentType);
       res.setHeader('Content-Disposition', 'inline');
       res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
       res.setHeader('X-Content-Type-Options', 'nosniff');

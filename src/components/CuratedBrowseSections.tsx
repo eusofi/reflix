@@ -7,6 +7,10 @@ import {
   buildSeedCategoryShelves,
   type CategoryScope,
 } from '../utils/categories';
+import {
+  filterKidsCategoryShelves,
+  filterKidsSafeItems,
+} from '../utils/kidsFilter';
 import { getMediaKey } from '../utils/media';
 import {
   buildSeedRecommendations,
@@ -22,6 +26,7 @@ interface CuratedBrowseSectionsProps {
   scope: CategoryScope;
   tasteProfile: TasteProfile;
   watchlistKeys: Set<string>;
+  isKids?: boolean;
   onSelectMedia: (item: MediaItem) => void;
   onMoreInfo: (item: MediaItem) => void;
   onToggleWatchlist: (item: MediaItem) => void;
@@ -31,29 +36,37 @@ export function CuratedBrowseSections({
   scope,
   tasteProfile,
   watchlistKeys,
+  isKids = false,
   onSelectMedia,
   onMoreInfo,
   onToggleWatchlist,
 }: CuratedBrowseSectionsProps) {
   const { language, t } = useLanguage();
 
+  const kidsSafeCatalog = useMemo(
+    () => (isKids ? filterKidsSafeItems(CURATED_CATALOG) : CURATED_CATALOG),
+    [isKids]
+  );
+
   const initialShelves = useMemo(
-    () => buildSeedCategoryShelves(scope),
-    [scope]
+    () => buildSeedCategoryShelves(scope, CURATED_CATALOG, isKids),
+    [scope, isKids]
   );
   const [shelves, setShelves] = useState<CategoryShelfData[]>(initialShelves);
 
   const initialRecs = useMemo(
-    () => buildSeedRecommendations(CURATED_CATALOG, tasteProfile, scope, 24),
-    [tasteProfile, scope]
+    () => buildSeedRecommendations(kidsSafeCatalog, tasteProfile, scope, 24),
+    [kidsSafeCatalog, tasteProfile, scope]
   );
   const [recommendations, setRecommendations] = useState<MediaItem[]>(initialRecs);
 
   useEffect(() => {
-    setShelves(buildSeedCategoryShelves(scope));
+    setShelves(buildSeedCategoryShelves(scope, CURATED_CATALOG, isKids));
     let active = true;
 
-    fetch(`/api/categories?scope=${scope}&lang=${encodeURIComponent(language)}`)
+    fetch(
+      `/api/categories?scope=${scope}&lang=${encodeURIComponent(language)}${isKids ? '&kids=1' : ''}`
+    )
       .then((res) =>
         res.ok
           ? (res.json() as Promise<{ shelves?: CategoryShelfData[] }>)
@@ -61,7 +74,11 @@ export function CuratedBrowseSections({
       )
       .then((data) => {
         if (!active || !data?.shelves?.length) return;
-        setShelves(data.shelves);
+        setShelves(
+          isKids
+            ? filterKidsCategoryShelves(data.shelves, CURATED_CATALOG)
+            : data.shelves
+        );
       })
       .catch(() => {
         // Keep seed fallback cleanly
@@ -70,7 +87,7 @@ export function CuratedBrowseSections({
     return () => {
       active = false;
     };
-  }, [scope, language]);
+  }, [scope, language, isKids]);
 
   const topGenresKey = useMemo(
     () => getTopTasteGenreIds(tasteProfile, 3).join(','),
@@ -83,13 +100,14 @@ export function CuratedBrowseSections({
 
   useEffect(() => {
     setRecommendations(
-      buildSeedRecommendations(CURATED_CATALOG, tasteProfile, scope, 24)
+      buildSeedRecommendations(kidsSafeCatalog, tasteProfile, scope, 24)
     );
     let active = true;
     const params = new URLSearchParams();
     params.set('scope', scope);
     params.set('lang', language);
     params.set('limit', '24');
+    if (isKids) params.set('kids', '1');
     if (topGenresKey) params.set('genres', topGenresKey);
     if (excludeKey) params.set('exclude', excludeKey);
 
@@ -99,7 +117,12 @@ export function CuratedBrowseSections({
       )
       .then((data) => {
         if (!active || !data?.items?.length) return;
-        setRecommendations(data.items);
+        const safeItems = isKids
+          ? filterKidsSafeItems(data.items)
+          : data.items;
+        if (safeItems.length > 0) {
+          setRecommendations(safeItems);
+        }
       })
       .catch(() => {
         // Keep seed fallback cleanly
@@ -108,7 +131,7 @@ export function CuratedBrowseSections({
     return () => {
       active = false;
     };
-  }, [scope, language, topGenresKey, excludeKey, tasteProfile]);
+  }, [scope, language, isKids, topGenresKey, excludeKey, tasteProfile, kidsSafeCatalog]);
 
   const dominantGenreId = getDominantTasteGenreId(tasteProfile);
   const dominantGenreLabel = dominantGenreId ? t.genres[dominantGenreId] : null;
@@ -134,7 +157,7 @@ export function CuratedBrowseSections({
     const combined: MediaItem[] = [];
     for (const candidate of [
       ...uniqueRecommendations.slice(8, 16),
-      ...CURATED_CATALOG.filter((item) => scope === 'all' || item.mediaType === scope),
+      ...kidsSafeCatalog.filter((item) => scope === 'all' || item.mediaType === scope),
     ]) {
       const k = getMediaKey(candidate);
       if (usedKeys.has(k)) continue;
@@ -143,7 +166,7 @@ export function CuratedBrowseSections({
       if (combined.length >= 8) break;
     }
     return combined;
-  }, [uniqueRecommendations, primarySuggestions, scope]);
+  }, [uniqueRecommendations, primarySuggestions, scope, kidsSafeCatalog]);
 
   const extraBottomSuggestions = useMemo(() => {
     const usedKeys = new Set([
@@ -153,7 +176,7 @@ export function CuratedBrowseSections({
     const combined: MediaItem[] = [];
     for (const candidate of [
       ...uniqueRecommendations.slice(16),
-      ...CURATED_CATALOG.filter((item) => scope === 'all' || item.mediaType === scope),
+      ...kidsSafeCatalog.filter((item) => scope === 'all' || item.mediaType === scope),
     ]) {
       const k = getMediaKey(candidate);
       if (usedKeys.has(k)) continue;
@@ -162,7 +185,7 @@ export function CuratedBrowseSections({
       if (combined.length >= 8) break;
     }
     return combined;
-  }, [uniqueRecommendations, primarySuggestions, closingSuggestions, scope]);
+  }, [uniqueRecommendations, primarySuggestions, closingSuggestions, scope, kidsSafeCatalog]);
 
   const bottomDiscoveryGridItems = useMemo(() => {
     const pool: MediaItem[] = [];
@@ -180,10 +203,10 @@ export function CuratedBrowseSections({
       for (const item of shelf.items) addCandidate(item);
     }
     for (const item of uniqueRecommendations) addCandidate(item);
-    for (const item of CURATED_CATALOG) addCandidate(item);
+    for (const item of kidsSafeCatalog) addCandidate(item);
 
     return pool.slice(0, 20);
-  }, [shelves, uniqueRecommendations, scope]);
+  }, [shelves, uniqueRecommendations, scope, kidsSafeCatalog]);
 
   const topShelves = shelves.slice(0, 3);
   const midShelves = shelves.slice(3, 7);

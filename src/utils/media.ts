@@ -101,7 +101,9 @@ export function clampSeasonAndEpisode(
 
 export function buildFallbackEpisodes(
   seasonNumber: number,
-  episodeCount: number
+  episodeCount: number,
+  fallbackBackdropUrl: string | null = null,
+  fallbackVoteAverage: number | null = null
 ): EpisodeInfo[] {
   const count = Math.min(Math.max(1, episodeCount || 1), 60);
   return Array.from({ length: count }, (_, idx) => {
@@ -111,6 +113,8 @@ export function buildFallbackEpisodes(
       name: `Episódio ${ep}`,
       overview: `Temporada ${seasonNumber}, Episódio ${ep}.`,
       runtime: null,
+      stillUrl: fallbackBackdropUrl,
+      voteAverage: fallbackVoteAverage,
     };
   });
 }

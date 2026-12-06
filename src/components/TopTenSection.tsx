@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { MediaItem } from '../types/media';
+import { filterKidsSafeItems } from '../utils/kidsFilter';
 import { getMediaKey } from '../utils/media';
 import {
   EdgeFadeHorizontalRail,
@@ -14,10 +15,11 @@ import { MediaPoster } from './MediaPoster';
 type TopTenFilter = 'all' | 'movie' | 'tv';
 
 interface TopTenSectionProps {
+  isKids?: boolean;
   onSelect: (item: MediaItem) => void;
 }
 
-export function TopTenSection({ onSelect }: TopTenSectionProps) {
+export function TopTenSection({ isKids = false, onSelect }: TopTenSectionProps) {
   const { language, t } = useLanguage();
   const [filter, setFilter] = useState<TopTenFilter>('all');
   const [items, setItems] = useState<MediaItem[]>([]);
@@ -34,11 +36,15 @@ export function TopTenSection({ onSelect }: TopTenSectionProps) {
     let active = true;
     setLoading(true);
 
-    fetch(`/api/top10?type=${filter}&lang=${encodeURIComponent(language)}`)
+    fetch(
+      `/api/top10?type=${filter}&lang=${encodeURIComponent(language)}${isKids ? '&kids=1' : ''}`
+    )
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { items?: MediaItem[] } | null) => {
         if (!active) return;
-        setItems((data?.items ?? []).slice(0, 10));
+        const raw = data?.items ?? [];
+        const safe = isKids ? filterKidsSafeItems(raw) : raw;
+        setItems(safe.slice(0, 10));
       })
       .catch(() => {
         if (!active) return;
@@ -51,7 +57,7 @@ export function TopTenSection({ onSelect }: TopTenSectionProps) {
     return () => {
       active = false;
     };
-  }, [filter, language]);
+  }, [filter, language, isKids]);
 
   return (
     <section aria-labelledby="top10-heading" className="space-y-4">

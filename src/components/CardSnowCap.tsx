@@ -1,20 +1,27 @@
+import type { CSSProperties } from 'react';
+
 interface CardSnowCapProps {
   variant?: 'poster' | 'wide';
   className?: string;
+  style?: CSSProperties;
 }
 
 export function CardSnowCap({
   variant = 'poster',
   className = '',
+  style,
 }: CardSnowCapProps) {
   const heightClass =
     variant === 'wide' ? 'h-[14px] sm:h-[17px]' : 'h-[12px] sm:h-[14px]';
+  const positionClass =
+    style?.left !== undefined ? 'top-0 z-20' : 'inset-x-0 top-0 z-20';
 
   return (
     <div
       aria-hidden="true"
       data-testid="card-snow-cap"
-      className={`pointer-events-none absolute inset-x-0 top-0 z-20 select-none ${heightClass} ${className}`}
+      style={style}
+      className={`pointer-events-none absolute select-none ${positionClass} ${heightClass} ${className}`}
     >
       <svg
         viewBox="0 0 320 22"

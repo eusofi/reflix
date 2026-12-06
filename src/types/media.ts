@@ -16,6 +16,8 @@ export interface EpisodeInfo {
   name: string;
   overview: string;
   runtime?: number | null;
+  stillUrl?: string | null;
+  voteAverage?: number | null;
 }
 
 export interface CastMember {
@@ -58,6 +60,8 @@ export interface MediaItem {
   tagline?: string;
   awards?: MediaAwardInfo;
   trailerYoutubeKey?: string | null;
+  adult?: boolean;
+  certification?: string;
   palette?: {
     from: string;
     to: string;
