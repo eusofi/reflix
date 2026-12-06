@@ -22,7 +22,6 @@ import {
   RotateCw,
   Scan,
   Settings,
-  SlidersHorizontal,
   Sparkles,
   Sun,
   Volume1,
@@ -2251,13 +2250,13 @@ export function StremioStreamPlayer({
       {/* Bottom Apple Liquid Glass Control Dock */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/88 via-black/45 to-transparent px-2 pt-6 pb-2 transition-all duration-200 sm:px-4 sm:pt-10 sm:pb-3.5 ${
+        className={`absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/88 via-black/45 to-transparent px-1.5 pt-5 pb-1.5 transition-all duration-200 sm:px-4 sm:pt-10 sm:pb-3.5 ${
           controlsVisible || !isPlaying || activePanel !== null
             ? 'translate-y-0 opacity-100'
             : 'pointer-events-none translate-y-2 opacity-0'
         }`}
       >
-        <div className="rounded-2xl border border-white/15 bg-[#12141a]/70 px-2.5 py-1.5 shadow-[0_14px_34px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-2xl sm:px-3.5 sm:py-2.5">
+        <div className="rounded-2xl border border-white/15 bg-[#12141a]/70 px-1.5 py-1.5 shadow-[0_14px_34px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-2xl sm:px-3.5 sm:py-2.5">
           {/* Interactive Progress Timeline */}
           <div className="relative mb-1 flex items-center gap-2.5 sm:mb-2">
             {hoverSeek && duration > 0 && (
@@ -2316,15 +2315,15 @@ export function StremioStreamPlayer({
           </div>
 
           {/* Primary Transport & Feature Controls */}
-          <div className="flex items-center justify-between gap-1 sm:gap-2">
+          <div className="no-scrollbar flex items-center justify-between gap-1 overflow-x-auto sm:gap-2">
             {/* Left Group: Play/Pause, Skip, Audio + 500% Boost, Timecode */}
-            <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
+            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
               <button
                 type="button"
                 onClick={togglePlayPause}
                 aria-label={isPlaying ? 'Pausar' : 'Reproduzir'}
                 title={isPlaying ? 'Pausar' : 'Reproduzir'}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-white transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-white shrink-0"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-white sm:h-9 sm:w-9"
               >
                 {isPlaying ? (
                   <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
@@ -2341,7 +2340,7 @@ export function StremioStreamPlayer({
                 onClick={() => seekBy(-10)}
                 aria-label="Retroceder 10 segundos"
                 title="Retroceder 10s"
-                className="hidden h-9 w-9 items-center justify-center rounded-xl text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white sm:inline-flex shrink-0"
+                className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white sm:inline-flex"
               >
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -2351,19 +2350,19 @@ export function StremioStreamPlayer({
                 onClick={() => seekBy(10)}
                 aria-label="Avançar 10 segundos"
                 title="Avançar 10s"
-                className="hidden h-9 w-9 items-center justify-center rounded-xl text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white sm:inline-flex shrink-0"
+                className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white sm:inline-flex"
               >
                 <RotateCw className="h-4 w-4" aria-hidden="true" />
               </button>
 
               {/* Volume Mute + Boost Popover Trigger + Desktop Inline Slider */}
-              <div className="flex items-center gap-1">
+              <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
                 <button
                   type="button"
                   onClick={toggleMute}
                   aria-label={isMuted ? 'Ativar som' : 'Silenciar'}
                   title={isMuted ? 'Ativar som' : 'Silenciar'}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white shrink-0"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white sm:h-9 sm:w-9"
                 >
                   <VolumeIcon
                     className={`h-4 w-4 ${
@@ -2397,7 +2396,7 @@ export function StremioStreamPlayer({
                   aria-expanded={activePanel === 'audio'}
                   aria-label={`Abrir Audio Boost (${volumePercent}%)`}
                   title="Volume e Audio Boost até 500%"
-                  className={`inline-flex h-9 items-center gap-1 rounded-xl px-2 font-mono text-[11px] font-semibold tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-white shrink-0 ${
+                  className={`inline-flex h-8 shrink-0 items-center justify-center rounded-xl px-1.5 font-mono text-[10px] font-semibold tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-white sm:h-9 sm:px-2 sm:text-[11px] ${
                     activePanel === 'audio'
                       ? 'bg-[#0a84ff]/35 text-white'
                       : boostActive
@@ -2405,10 +2404,6 @@ export function StremioStreamPlayer({
                         : 'text-white/85 hover:bg-white/15 hover:text-white'
                   }`}
                 >
-                  <SlidersHorizontal
-                    className="h-3 w-3 opacity-80 sm:hidden"
-                    aria-hidden="true"
-                  />
                   <span>{isMuted ? '0%' : `${volumePercent}%`}</span>
                 </button>
               </div>
@@ -2421,7 +2416,7 @@ export function StremioStreamPlayer({
             </div>
 
             {/* Right Group: Brightness, Fill Screen, Speed, PiP, Fullscreen */}
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
               {/* Brightness Control */}
               <button
                 type="button"
@@ -2433,7 +2428,7 @@ export function StremioStreamPlayer({
                 aria-expanded={activePanel === 'brightness'}
                 aria-label={`Ajustar brilho (${brightnessPercent}%)`}
                 title="Brilho da tela"
-                className={`inline-flex h-9 items-center gap-1 rounded-xl px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-white shrink-0 ${
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1 rounded-xl text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-white sm:h-9 sm:w-auto sm:px-2 ${
                   activePanel === 'brightness'
                     ? 'bg-amber-400/25 text-amber-200'
                     : brightnessPercent !== DEFAULT_BRIGHTNESS_PERCENT
@@ -2455,7 +2450,7 @@ export function StremioStreamPlayer({
                 onClick={handleCycleFillMode}
                 aria-label={`Modo de tela: ${fillModeLabel}. Clique para alternar para preencher a tela`}
                 title={`Tela: ${fillModeLabel} (Z)`}
-                className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-white whitespace-nowrap shrink-0 ${
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-white sm:h-9 sm:w-auto sm:px-2.5 ${
                   fillMode !== 'contain'
                     ? 'bg-white/20 text-white'
                     : 'text-white/90 hover:bg-white/15 hover:text-white'
@@ -2471,7 +2466,7 @@ export function StremioStreamPlayer({
                 onClick={handleCyclePlaybackRate}
                 aria-label={`Velocidade de reprodução: ${playbackRate}x`}
                 title="Alterar velocidade"
-                className="inline-flex h-9 min-w-[36px] items-center justify-center rounded-xl px-2 font-mono text-[11px] font-semibold text-white/90 tabular-nums transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white shrink-0"
+                className="inline-flex h-8 min-w-[28px] shrink-0 items-center justify-center rounded-xl px-1.5 font-mono text-[10px] font-semibold text-white/90 tabular-nums transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white sm:h-9 sm:min-w-[36px] sm:px-2 sm:text-[11px]"
               >
                 {playbackRate}x
               </button>
@@ -2486,7 +2481,7 @@ export function StremioStreamPlayer({
                 aria-expanded={activePanel === 'addons'}
                 aria-label="Configurações de addons e fontes"
                 title="Addons instalados e fontes"
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-xl transition-colors focus-visible:outline-2 focus-visible:outline-white shrink-0 ${
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors focus-visible:outline-2 focus-visible:outline-white sm:h-9 sm:w-9 ${
                   activePanel === 'addons'
                     ? 'bg-[#0a84ff]/35 text-white'
                     : 'text-white/90 hover:bg-white/15 hover:text-white'
@@ -2502,7 +2497,7 @@ export function StremioStreamPlayer({
                   onClick={() => void togglePiP()}
                   aria-label="Picture-in-Picture"
                   title="Picture-in-Picture"
-                  className="hidden h-9 w-9 items-center justify-center rounded-xl text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white sm:inline-flex shrink-0"
+                  className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white sm:inline-flex"
                 >
                   <PictureInPicture2 className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -2514,7 +2509,7 @@ export function StremioStreamPlayer({
                 onClick={() => void toggleFullscreen()}
                 aria-label={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
                 title={isFullscreen ? 'Sair da tela cheia (F)' : 'Tela cheia (F)'}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white shrink-0"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white sm:h-9 sm:w-9"
               >
                 {isFullscreen ? (
                   <Minimize className="h-4 w-4" aria-hidden="true" />

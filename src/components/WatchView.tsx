@@ -221,9 +221,16 @@ export function WatchView({
 
   const latestDetailsRef = useRef<MediaItem>(currentSourceItem);
   const latestEpisodeNameRef = useRef<string | undefined>(undefined);
+  const lastMediaKeyRef = useRef<string>('');
+  const currentSeasonRef = useRef<number>(initialSeason);
+  const currentEpisodeRef = useRef<number>(initialEpisode);
+  const episodeRuntimeRef = useRef<number | null>(currentSourceItem.runtime ?? null);
   const onProgressUpdateRef = useRef(onProgressUpdate);
   const onPlaybackEndedRef = useRef(onPlaybackEnded);
   const subtitleLangRef = useRef<string>(subtitleLanguage);
+
+  currentSeasonRef.current = season;
+  currentEpisodeRef.current = episode;
 
   onProgressUpdateRef.current = onProgressUpdate;
   onPlaybackEndedRef.current = onPlaybackEnded;
@@ -291,6 +298,10 @@ export function WatchView({
   // Fetch full TMDB details + related rails whenever active item changes
   useEffect(() => {
     let active = true;
+    const nextMediaKey = `${currentSourceItem.mediaType}:${currentSourceItem.id}`;
+    const isNewMedia = lastMediaKeyRef.current !== nextMediaKey;
+    lastMediaKeyRef.current = nextMediaKey;
+
     setDetails(currentSourceItem);
     latestDetailsRef.current = currentSourceItem;
     setLogoFailed(false);
@@ -298,12 +309,17 @@ export function WatchView({
     setBackdropFailed(false);
     setIsTrailerPaused(false);
     setIsTrailerMuted(true);
-    setSeason(initialSeason);
-    setEpisode(initialEpisode);
-    latestDurationRef.current = currentSourceItem.runtime
-      ? currentSourceItem.runtime * 60
-      : 0;
-    lastPlayerTimeRef.current = 0;
+
+    if (isNewMedia) {
+      currentSeasonRef.current = initialSeason;
+      currentEpisodeRef.current = initialEpisode;
+      setSeason(initialSeason);
+      setEpisode(initialEpisode);
+      latestDurationRef.current = currentSourceItem.runtime
+        ? currentSourceItem.runtime * 60
+        : 0;
+      lastPlayerTimeRef.current = 0;
+    }
 
     fetch(
       `/api/details/${currentSourceItem.mediaType}/${currentSourceItem.id}?lang=${encodeURIComponent(language)}`
@@ -331,8 +347,8 @@ export function WatchView({
             if (data.item.mediaType === 'tv' && data.item.seasons?.length) {
               const clamped = clampSeasonAndEpisode(
                 data.item.seasons,
-                initialSeason,
-                initialEpisode
+                currentSeasonRef.current,
+                currentEpisodeRef.current
               );
               setSeason((prev) =>
                 prev === clamped.season ? prev : clamped.season
@@ -427,6 +443,9 @@ export function WatchView({
         tmdbId: details.id,
         imdbId: details.imdbId,
         title: details.title,
+        originalTitle: details.originalTitle,
+        releaseYear: details.releaseYear,
+        episodeRuntime: episodeRuntimeRef.current ?? details.runtime ?? null,
         season,
         episode,
         addons: enabledStreamAddons.map((a) => ({
@@ -466,6 +485,9 @@ export function WatchView({
     details.mediaType,
     details.imdbId,
     details.title,
+    details.originalTitle,
+    details.releaseYear,
+    details.runtime,
     season,
     episode,
     enabledStreamAddons,
@@ -653,6 +675,7 @@ export function WatchView({
   );
   latestDetailsRef.current = details;
   latestEpisodeNameRef.current = activeEpisodeInfo?.name;
+  episodeRuntimeRef.current = activeEpisodeInfo?.runtime ?? details.runtime ?? null;
 
   const maxEpisodesInSeason = Math.max(
     1,
@@ -696,13 +719,21 @@ export function WatchView({
   };
 
   const selectedStreamPlayableUrl = getPlayableStreamUrl(selectedStream);
+  const playerStreamIdentity = selectedStream
+    ? `${details.mediaType}:${details.id}:s${season}:e${episode}:${selectedStream.uid}:${selectedStreamPlayableUrl ?? ''}`
+    : '';
+  const effectiveResumeTime =
+    details.mediaType === 'tv' &&
+    (season !== initialSeason || episode !== initialEpisode)
+      ? 0
+      : initialResumeTime;
 
   useEffect(() => {
     setUseProxyFallback(false);
     setCompatHlsState(null);
     setCompatHlsError(null);
     compatLastOffsetRef.current = -1;
-  }, [selectedStream?.uid]);
+  }, [playerStreamIdentity]);
 
   const requestSoloCompatHls = useCallback(
     async (atSec: number) => {
@@ -870,12 +901,14 @@ export function WatchView({
     : isSaved;
 
   return (
-    <div
-      className="platform-theme-dark relative isolate mx-auto max-w-5xl overflow-x-clip rounded-[28px] border border-white/[0.1] bg-[#0b0c11] px-4 pt-4 pb-8 text-white shadow-[0_24px_72px_rgba(0,0,0,0.52)] sm:px-7 sm:pt-6 sm:pb-10"
-      style={{
-        backgroundImage: `radial-gradient(110% 420px at 50% 0%, ${paletteFrom}aa 0%, ${paletteTo}55 46%, rgba(11, 12, 17, 0.98) 82%)`,
-      }}
-    >
+    <div className="platform-theme-dark relative isolate mx-auto w-full max-w-5xl text-white">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 -z-10 bg-[#0b0c11]"
+        style={{
+          backgroundImage: `radial-gradient(110% 420px at 50% 0%, ${paletteFrom}aa 0%, ${paletteTo}55 46%, rgba(11, 12, 17, 0.98) 82%)`,
+        }}
+      />
       {playerOpen ? (
         <div className="space-y-5">
           {/* Player Top Utility Row */}
@@ -933,14 +966,13 @@ export function WatchView({
             </div>
           )}
 
-          {/* Custom Player Box powered by FenixFlix + Installed Stremio Addons */}
-          <div className="overflow-hidden rounded-2xl border border-white/[0.12] bg-black/70 p-1.5 shadow-[0_20px_54px_rgba(0,0,0,0.65)]">
-            <div className="relative min-h-[250px] aspect-video sm:min-h-0 w-full overflow-hidden rounded-xl bg-black">
+          {/* Custom Player powered by FenixFlix + Installed Stremio Addons */}
+          <div className="relative min-h-[240px] aspect-video w-full overflow-hidden rounded-xl bg-black shadow-[0_20px_54px_rgba(0,0,0,0.65)] sm:min-h-0 sm:rounded-2xl">
               {selectedStream && selectedStreamPlayableUrl ? (
                 <>
                   <StremioStreamPlayer
-                    key={selectedStream.uid}
-                    streamIdentityKey={selectedStream.uid}
+                    key={playerStreamIdentity}
+                    streamIdentityKey={playerStreamIdentity}
                     src={effectiveStremioUrl}
                     isHls={isUsingSoloCompatHls ? true : selectedStream.isHls}
                     poster={highResBackdrop}
@@ -955,7 +987,7 @@ export function WatchView({
                         : selectedStream.label
                     }
                     addonName={selectedStream.addonName}
-                    resumeTime={initialResumeTime}
+                    resumeTime={effectiveResumeTime}
                     isUsingProxy={isUsingSoloProxy}
                     isUsingCompatHls={isUsingSoloCompatHls}
                     hlsStartOffsetSec={activeCompatHls?.startOffsetSec ?? 0}
@@ -1057,7 +1089,6 @@ export function WatchView({
                   )}
                 </div>
               )}
-            </div>
           </div>
 
           {/* Addon Streams Picker */}

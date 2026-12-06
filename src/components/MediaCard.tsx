@@ -1,5 +1,6 @@
 import { Bookmark, Check } from 'lucide-react';
 import type { MediaItem } from '../types/media';
+import { CardSnowCap } from './CardSnowCap';
 import { MediaPoster } from './MediaPoster';
 
 interface MediaCardProps {
@@ -33,6 +34,8 @@ export function MediaCard({
         />
       </button>
 
+      <CardSnowCap variant="poster" />
+
       <button
         type="button"
         onClick={(e) => {
@@ -45,7 +48,7 @@ export function MediaCard({
             ? `Remover ${item.title} da minha lista`
             : `Adicionar ${item.title} à minha lista`
         }
-        className={`absolute right-2 top-2 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition-all duration-200 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-white ${
+        className={`absolute right-2 top-2.5 z-30 inline-flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition-all duration-200 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-white ${
           isSaved
             ? 'border-[#0a84ff]/60 bg-[#007aff]/90 text-white opacity-100'
             : 'border-white/20 bg-black/65 text-white/90 opacity-0 hover:bg-black/85 group-hover:opacity-100 group-focus-within:opacity-100'

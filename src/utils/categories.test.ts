@@ -20,13 +20,14 @@ test('normalizeCategoryScope maps home/trending to all and preserves movie/tv', 
 test('buildSeedCategoryShelves builds Portuguese category rows filtered by scope', () => {
   const movieShelves = buildSeedCategoryShelves('movie');
   assert.ok(movieShelves.length >= 6);
-  assert.equal(movieShelves[0].title, 'Ação e Aventura');
+  assert.equal(movieShelves[0].title, 'Filmes de Natal');
   for (const shelf of movieShelves) {
     assert.ok(shelf.items.every((item) => item.mediaType === 'movie'));
   }
 
   const tvShelves = buildSeedCategoryShelves('tv');
   assert.ok(tvShelves.length >= 6);
+  assert.equal(tvShelves[0].title, 'Espetáculos de Natal');
   for (const shelf of tvShelves) {
     assert.ok(shelf.items.every((item) => item.mediaType === 'tv'));
   }
@@ -39,7 +40,9 @@ test('interleaveMediaLists merges movies and series uniquely while respecting li
   assert.equal(mixed.length, 6);
   assert.equal(mixed[0].mediaType, 'movie');
   assert.equal(mixed[1].mediaType, 'tv');
-  assert.equal(getCategoriesForScope('all')[0].title, 'Ação e Aventura');
+  const allCategories = getCategoriesForScope('all');
+  assert.equal(allCategories[0].title, 'Filmes de Natal');
+  assert.equal(allCategories[1].title, 'Espetáculos de Natal');
 });
 
 test('deduplicateCategoryShelves avoids repeating titles across adjacent category rows when alternatives exist', () => {

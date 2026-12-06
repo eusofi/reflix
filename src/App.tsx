@@ -38,6 +38,7 @@ import {
   type SaveProfilePayload,
 } from './components/ProfileGateScreen';
 import { SettingsModal } from './components/SettingsModal';
+import { SnowfallOverlay } from './components/SnowfallOverlay';
 import { SplashScreen } from './components/SplashScreen';
 import { StreamingPlatformsRail } from './components/StreamingPlatformsRail';
 import { TopTenSection } from './components/TopTenSection';
@@ -1272,6 +1273,7 @@ export default function App() {
           isPlatformThemeActive ? 'platform-theme-dark text-[#f5f5f7]' : ''
         }`}
       >
+        {!activePlayback && <SnowfallOverlay />}
         {isPlatformThemeActive && selectedPlatformConfig && (
           <div
             aria-hidden="true"

@@ -53,7 +53,11 @@ import {
   DEFAULT_LANGUAGE,
   normalizeLanguageCode,
 } from './src/i18n/translations';
-import type { CategoryShelfData } from './src/data/catalogCategories';
+import {
+  CHRISTMAS_MOVIE_TMDB_IDS,
+  CHRISTMAS_TV_TMDB_IDS,
+  type CategoryShelfData,
+} from './src/data/catalogCategories';
 import {
   getPlatformBySlug,
   splitSeedIntoPlatformSections,
@@ -64,6 +68,8 @@ import {
   normalizeStremioManifestUrl,
   normalizeStremioStream,
   parseStremioManifest,
+  pickBestCinemetaMatch,
+  rankAndFilterStreams,
   sanitizeHttpUrl,
 } from './src/utils/stremio';
 import {
@@ -540,6 +546,22 @@ async function startServer() {
             .map((r) => mapTmdbItem(r, mediaType));
         };
 
+        const fetchCuratedIds = async (
+          mediaType: 'movie' | 'tv',
+          ids: readonly number[]
+        ): Promise<MediaItem[]> => {
+          const settled = await Promise.all(
+            ids.map((id) =>
+              fetchTmdb<TmdbRawItem>(`/${mediaType}/${id}`, {}, lang).catch(
+                () => null
+              )
+            )
+          );
+          return settled
+            .filter((r): r is TmdbRawItem => Boolean(r?.id && r.poster_path))
+            .map((r) => mapTmdbItem(r, mediaType, lang));
+        };
+
         const rawShelves: CategoryShelfData[] = await Promise.all(
           configs.map(async (cat, idx) => {
             const seedMatch = seedShelves[idx]?.items ?? [];
@@ -549,8 +571,53 @@ async function startServer() {
                 ? 'first_air_date.desc'
                 : cat.tmdbSort || 'popularity.desc';
             const extra = cat.tmdbExtraParams ?? {};
+            const supportsMovies = cat.supportedScopes.includes('movie');
+            const supportsTv = cat.supportedScopes.includes('tv');
 
-            if (scope === 'movie') {
+            const fetchHolidayMovies = async () => {
+              const [pinned, discovered] = await Promise.all([
+                fetchCuratedIds('movie', CHRISTMAS_MOVIE_TMDB_IDS),
+                fetchDiscoverCandidates('movie', {
+                  with_keywords: '207317',
+                  'vote_count.gte': 120,
+                  sort_by: 'popularity.desc',
+                }),
+              ]);
+              return [...pinned, ...discovered];
+            };
+
+            const fetchHolidayTv = async () => {
+              const [pinned, discovered] = await Promise.all([
+                fetchCuratedIds('tv', CHRISTMAS_TV_TMDB_IDS),
+                fetchDiscoverCandidates('tv', {
+                  with_keywords: '207317',
+                  without_genres: '10763,10764,10767',
+                  'vote_count.gte': 20,
+                  sort_by: 'popularity.desc',
+                }),
+              ]);
+              return [...pinned, ...discovered];
+            };
+
+            if (cat.id === 'filmes-de-natal') {
+              const holidayMovies = await fetchHolidayMovies();
+              return {
+                id: cat.id,
+                title: cat.title,
+                items: holidayMovies.length > 0 ? holidayMovies : seedMatch,
+              };
+            }
+
+            if (cat.id === 'espetaculos-de-natal') {
+              const holidayTv = await fetchHolidayTv();
+              return {
+                id: cat.id,
+                title: cat.title,
+                items: holidayTv.length > 0 ? holidayTv : seedMatch,
+              };
+            }
+
+            if (scope === 'movie' || (supportsMovies && !supportsTv)) {
               const mapped = await fetchDiscoverCandidates('movie', {
                 with_genres: cat.movieGenreExpr,
                 'vote_count.gte': 120,
@@ -564,7 +631,7 @@ async function startServer() {
               };
             }
 
-            if (scope === 'tv') {
+            if (scope === 'tv' || (supportsTv && !supportsMovies)) {
               const mapped = await fetchDiscoverCandidates('tv', {
                 with_genres: cat.tvGenreExpr,
                 without_genres: '10763,10764,10767',
@@ -1595,6 +1662,19 @@ async function startServer() {
     const tmdbId = Number(body.tmdbId);
     const season = Math.max(1, Math.floor(Number(body.season || 1)));
     const episode = Math.max(1, Math.floor(Number(body.episode || 1)));
+    const reqTitle = typeof body.title === 'string' ? body.title.trim().slice(0, 140) : '';
+    const reqOriginalTitle =
+      typeof body.originalTitle === 'string'
+        ? body.originalTitle.trim().slice(0, 140)
+        : '';
+    const reqReleaseYear =
+      typeof body.releaseYear === 'string' ? body.releaseYear.trim().slice(0, 10) : '';
+    const rawEpisodeRuntime = Number(body.episodeRuntime ?? body.runtime ?? 0);
+    const expectedRuntimeMinutes =
+      Number.isFinite(rawEpisodeRuntime) && rawEpisodeRuntime >= 15 && rawEpisodeRuntime <= 600
+        ? rawEpisodeRuntime
+        : null;
+
     let imdbId =
       typeof body.imdbId === 'string' && /^tt\d+$/i.test(body.imdbId.trim())
         ? body.imdbId.trim()
@@ -1632,19 +1712,28 @@ async function startServer() {
       }
     }
 
-    if (!imdbId && typeof body.title === 'string' && body.title.trim()) {
+    if (!imdbId && (reqOriginalTitle || reqTitle)) {
       try {
-        const cleanTitle = body.title.trim().slice(0, 120);
+        const searchTitle = (reqOriginalTitle || reqTitle).slice(0, 120);
         const cinemetaUrl = `https://v3-cinemeta.strem.io/catalog/${stremioType}/top/search=${encodeURIComponent(
-          cleanTitle
+          searchTitle
         )}.json`;
         const metaRes = await fetchExternalJsonSafe<{
-          metas?: { id?: string; imdb_id?: string }[];
+          metas?: {
+            id?: string;
+            imdb_id?: string;
+            name?: string;
+            year?: string | number;
+            releaseInfo?: string;
+          }[];
         }>(cinemetaUrl);
-        const firstId =
-          metaRes.metas?.[0]?.imdb_id || metaRes.metas?.[0]?.id || '';
-        if (/^tt\d+$/i.test(firstId)) {
-          imdbId = firstId;
+        const matchedId = pickBestCinemetaMatch(metaRes.metas ?? [], {
+          title: reqTitle,
+          originalTitle: reqOriginalTitle,
+          releaseYear: reqReleaseYear,
+        });
+        if (matchedId && /^tt\d+$/i.test(matchedId)) {
+          imdbId = matchedId;
           stremioImdbCache.set(imdbCacheKey, {
             imdbId,
             expiresAt: Date.now() + 60 * 60 * 1000,
@@ -1659,6 +1748,7 @@ async function startServer() {
         expiresAt: Date.now() + 60 * 60 * 1000,
       });
     }
+
     const allStreams: StremioStreamItem[] = [];
     const statuses: StremioAddonStreamStatus[] = [];
 
@@ -1706,58 +1796,60 @@ async function startServer() {
           return;
         }
 
-        let foundStreams: StremioStreamItem[] = [];
         let lastError: string | undefined;
 
-        for (const videoId of candidateIds) {
-          const streamUrl = `${baseUrl}/stream/${stremioType}/${encodeURIComponent(
-            videoId
-          )}.json`;
-          const cached = stremioStreamResponseCache.get(streamUrl);
-          if (cached && Date.now() < cached.expiresAt) {
-            foundStreams = cached.streams.map((s) => ({
-              ...s,
-              addonId,
-              addonName,
-            }));
-            if (foundStreams.length > 0) break;
-          }
-          try {
-            const payload = await fetchExternalJsonSafe<{ streams?: unknown[] }>(
-              streamUrl
-            );
-            const rawList = Array.isArray(payload.streams)
-              ? payload.streams
-              : [];
-            const normalized = rawList
-              .map((s, idx) =>
-                normalizeStremioStream(s, { id: addonId, name: addonName }, idx)
-              )
-              .filter((s): s is StremioStreamItem => Boolean(s));
-            if (normalized.length > 0) {
-              if (stremioStreamResponseCache.size >= 120) {
-                const firstKey = stremioStreamResponseCache.keys().next().value;
-                if (firstKey) stremioStreamResponseCache.delete(firstKey);
-              }
-              stremioStreamResponseCache.set(streamUrl, {
-                streams: normalized,
-                expiresAt: Date.now() + 5 * 60 * 1000,
-              });
-              foundStreams = normalized;
-              break;
+        const candidateResults = await Promise.all(
+          candidateIds.map(async (videoId) => {
+            const streamUrl = `${baseUrl}/stream/${stremioType}/${encodeURIComponent(
+              videoId
+            )}.json`;
+            const cached = stremioStreamResponseCache.get(streamUrl);
+            if (cached && Date.now() < cached.expiresAt) {
+              return cached.streams.map((s) => ({
+                ...s,
+                addonId,
+                addonName,
+              }));
             }
-          } catch (err) {
-            lastError = err instanceof Error ? err.message : 'Falha na consulta';
-          }
-        }
+            try {
+              const payload = await fetchExternalJsonSafe<{ streams?: unknown[] }>(
+                streamUrl
+              );
+              const rawList = Array.isArray(payload.streams)
+                ? payload.streams
+                : [];
+              const normalized = rawList
+                .map((s, idx) =>
+                  normalizeStremioStream(s, { id: addonId, name: addonName }, idx)
+                )
+                .filter((s): s is StremioStreamItem => Boolean(s));
+              if (normalized.length > 0) {
+                if (stremioStreamResponseCache.size >= 120) {
+                  const firstKey = stremioStreamResponseCache.keys().next().value;
+                  if (firstKey) stremioStreamResponseCache.delete(firstKey);
+                }
+                stremioStreamResponseCache.set(streamUrl, {
+                  streams: normalized,
+                  expiresAt: Date.now() + 5 * 60 * 1000,
+                });
+              }
+              return normalized;
+            } catch (err) {
+              lastError = err instanceof Error ? err.message : 'Falha na consulta';
+              return [] as StremioStreamItem[];
+            }
+          })
+        );
 
-        if (foundStreams.length > 0) {
-          allStreams.push(...foundStreams);
+        const mergedStreams = candidateResults.flat();
+
+        if (mergedStreams.length > 0) {
+          allStreams.push(...mergedStreams);
           statuses.push({
             addonId,
             addonName,
             status: 'ok',
-            count: foundStreams.length,
+            count: mergedStreams.length,
           });
         } else if (lastError) {
           statuses.push({
@@ -1778,8 +1870,61 @@ async function startServer() {
       })
     );
 
+    const directCandidates = allStreams
+      .filter((s) => s.kind === 'direct' && Boolean(s.url))
+      .slice(0, 12);
+
+    const resolvedUrlsByUid: Record<string, string> = {};
+    if (directCandidates.length > 0) {
+      await Promise.all(
+        directCandidates.map(async (stream) => {
+          if (!stream.url) return;
+          const resolved = await resolveFinalStreamUrlQuick(stream.url);
+          if (resolved) {
+            resolvedUrlsByUid[stream.uid] = resolved;
+          }
+        })
+      );
+    }
+
+    const probedDurationSecByUid: Record<string, number> = {};
+    const hasAmbiguousBlackMirror = directCandidates.some((s) => {
+      const combined = `${s.label} ${s.description || ''} ${resolvedUrlsByUid[s.uid] || s.url || ''}`;
+      return /vellocecdn\.click|\bblack\b/i.test(combined);
+    });
+    if (expectedRuntimeMinutes && hasAmbiguousBlackMirror) {
+      const toProbe = directCandidates
+        .filter((s) => {
+          const url = resolvedUrlsByUid[s.uid] || s.url || '';
+          return /\.(mp4|mkv|webm|m3u8)(\?|$)/i.test(url) || /vellocecdn\.click|trendtopbr|jucabala/i.test(url);
+        })
+        .slice(0, 4);
+      await Promise.all(
+        toProbe.map(async (stream) => {
+          const targetUrl = resolvedUrlsByUid[stream.uid] || stream.url;
+          if (!targetUrl) return;
+          const durationSec = await probeRemoteDurationSecQuick(targetUrl);
+          if (durationSec !== null) {
+            probedDurationSecByUid[stream.uid] = durationSec;
+          }
+        })
+      );
+    }
+
+    const rankedStreams = rankAndFilterStreams(allStreams, {
+      mediaType,
+      title: reqTitle || undefined,
+      originalTitle: reqOriginalTitle || undefined,
+      releaseYear: reqReleaseYear || undefined,
+      season,
+      episode,
+      expectedRuntimeMinutes,
+      resolvedUrlsByUid,
+      probedDurationSecByUid,
+    });
+
     return res.json({
-      streams: allStreams,
+      streams: rankedStreams,
       statuses,
       imdbId,
     });
@@ -1790,6 +1935,104 @@ async function startServer() {
     string,
     { streams: StremioStreamItem[]; expiresAt: number }
   >();
+  const stremioRedirectUrlCache = new Map<
+    string,
+    { resolvedUrl: string; expiresAt: number }
+  >();
+  const stremioDurationProbeCache = new Map<
+    string,
+    { durationSec: number | null; expiresAt: number }
+  >();
+
+  async function resolveFinalStreamUrlQuick(
+    rawUrl: string,
+    redirectsLeft = 4
+  ): Promise<string | null> {
+    const cached = stremioRedirectUrlCache.get(rawUrl);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.resolvedUrl;
+    }
+    try {
+      let current = rawUrl;
+      for (let hop = 0; hop <= redirectsLeft; hop += 1) {
+        const safeUrl = await assertPublicHttpUrl(current);
+        const headRes = await fetch(safeUrl.toString(), {
+          method: 'HEAD',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            Accept: '*/*',
+          },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(2200),
+        });
+        const location = headRes.headers.get('location');
+        if (headRes.status >= 300 && headRes.status < 400 && location) {
+          current = new URL(location, safeUrl).toString();
+          continue;
+        }
+        if (stremioRedirectUrlCache.size >= 240) {
+          const firstKey = stremioRedirectUrlCache.keys().next().value;
+          if (firstKey) stremioRedirectUrlCache.delete(firstKey);
+        }
+        stremioRedirectUrlCache.set(rawUrl, {
+          resolvedUrl: safeUrl.toString(),
+          expiresAt: Date.now() + 15 * 60 * 1000,
+        });
+        return safeUrl.toString();
+      }
+      return current;
+    } catch {
+      return null;
+    }
+  }
+
+  async function probeRemoteDurationSecQuick(
+    rawUrl: string
+  ): Promise<number | null> {
+    const cached = stremioDurationProbeCache.get(rawUrl);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.durationSec;
+    }
+    try {
+      const safeUrl = await assertPublicHttpUrl(rawUrl);
+      const durationSec = await new Promise<number | null>((resolve) => {
+        execFile(
+          'ffprobe',
+          [
+            '-v',
+            'error',
+            '-show_entries',
+            'format=duration',
+            '-of',
+            'default=noprint_wrappers=1:nokey=1',
+            safeUrl.toString(),
+          ],
+          { timeout: 2500 },
+          (err, stdout) => {
+            if (err) {
+              resolve(null);
+              return;
+            }
+            const parsed = Number(String(stdout || '').trim());
+            resolve(Number.isFinite(parsed) && parsed > 0 ? parsed : null);
+          }
+        );
+      });
+      if (stremioDurationProbeCache.size >= 160) {
+        const firstKey = stremioDurationProbeCache.keys().next().value;
+        if (firstKey) stremioDurationProbeCache.delete(firstKey);
+      }
+      stremioDurationProbeCache.set(rawUrl, {
+        durationSec,
+        expiresAt: Date.now() + 30 * 60 * 1000,
+      });
+      return durationSec;
+    } catch {
+      return null;
+    }
+  }
+
   const torrentStreamManager = new TorrentStreamManager();
   const compatHlsManager = new CompatHlsManager();
 

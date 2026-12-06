@@ -4,6 +4,8 @@ import { motion } from 'motion/react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from '../i18n/translations';
 import { getPrivateLoginCopy } from '../utils/privateLoginCopy';
+import { ProtectedBrandLogo } from './ProtectedBrandLogo';
+import { SnowfallOverlay } from './SnowfallOverlay';
 import { SplashScreen } from './SplashScreen';
 
 interface PrivateLoginScreenProps {
@@ -19,7 +21,16 @@ interface PrivateLoginScreenProps {
 
 function ReflixWordmark() {
   return (
-    <div className="flex items-center justify-center select-none">
+    <div
+      onContextMenu={(e) => e.preventDefault()}
+      onDragStart={(e) => e.preventDefault()}
+      style={{ WebkitTouchCallout: 'none', userSelect: 'none' }}
+      className="flex items-center justify-center gap-2.5 select-none"
+    >
+      <ProtectedBrandLogo
+        surface="dark"
+        className="h-9 w-9 sm:h-10 sm:w-10"
+      />
       <span
         data-testid="private-login-brand-wordmark"
         className="font-brand text-[26px] font-bold tracking-[0.09em] text-[#f5f5f7] sm:text-[30px]"
@@ -163,6 +174,8 @@ export function PrivateLoginScreen({
         <div className="absolute -top-24 left-1/2 h-[380px] w-[620px] -translate-x-1/2 rounded-full bg-[#c8ccd6]/14 blur-[110px]" />
         <div className="absolute bottom-[-120px] right-[-80px] h-[340px] w-[420px] rounded-full bg-[#9ca1ad]/12 blur-[110px]" />
       </div>
+
+      <SnowfallOverlay density={48} />
 
       <main className="relative z-10 flex w-full items-center justify-center">
         <motion.section

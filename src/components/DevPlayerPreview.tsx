@@ -139,25 +139,23 @@ export function DevPlayerPreview() {
               </span>
             </div>
 
-            <div className="glass-panel overflow-hidden rounded-2xl p-1.5">
-              <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">
-                <StremioStreamPlayer
-                  key={selectedStream.uid}
-                  streamIdentityKey={selectedStream.uid}
-                  src={selectedStream.url || '/api/dev/sample-video'}
-                  poster={sampleItem.backdropUrl}
-                  title={sampleItem.title}
-                  streamLabel={selectedStream.label}
-                  addonName={selectedStream.addonName}
-                  addons={previewAddons}
-                  streams={PREVIEW_SAMPLE_STREAMS}
-                  selectedStreamUid={selectedStream.uid}
-                  onSelectStream={(s) => setSelectedStream(s)}
-                  onOpenManageAddons={() => {}}
-                  onProgress={() => {}}
-                  onEnded={() => {}}
-                />
-              </div>
+            <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black shadow-[0_20px_54px_rgba(0,0,0,0.65)] sm:rounded-2xl">
+              <StremioStreamPlayer
+                key={selectedStream.uid}
+                streamIdentityKey={selectedStream.uid}
+                src={selectedStream.url || '/api/dev/sample-video'}
+                poster={sampleItem.backdropUrl}
+                title={sampleItem.title}
+                streamLabel={selectedStream.label}
+                addonName={selectedStream.addonName}
+                addons={previewAddons}
+                streams={PREVIEW_SAMPLE_STREAMS}
+                selectedStreamUid={selectedStream.uid}
+                onSelectStream={(s) => setSelectedStream(s)}
+                onOpenManageAddons={() => {}}
+                onProgress={() => {}}
+                onEnded={() => {}}
+              />
             </div>
           </div>
         )}

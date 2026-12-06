@@ -11,6 +11,7 @@ import {
   EdgeFadeHorizontalRail,
   type EdgeFadeHorizontalRailHandle,
 } from './EdgeFadeHorizontalRail';
+import { CardSnowCap } from './CardSnowCap';
 import { ProtectedTitleLogo } from './ProtectedTitleLogo';
 
 interface SuggestionCardsRailProps {
@@ -158,6 +159,8 @@ export function SuggestionCardsRail({
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent"
               />
+
+              <CardSnowCap variant="wide" />
 
               {/* Click-anywhere on backdrop to Play (accessible layer behind buttons) */}
               <button

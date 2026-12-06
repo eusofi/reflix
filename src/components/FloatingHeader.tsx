@@ -16,6 +16,7 @@ import {
 import { useLanguage } from '../i18n/LanguageContext';
 import type { NavSection, UserProfile } from '../types/media';
 import { ProfileAvatarVisual } from './ProfileAvatarVisual';
+import { ProtectedBrandLogo } from './ProtectedBrandLogo';
 
 interface FloatingHeaderProps {
   activeSection: NavSection;
@@ -152,12 +153,14 @@ export function FloatingHeader({
             setSearchOpen(false);
             setProfileMenuOpen(false);
           }}
-          className="group/logo flex items-center gap-2.5 rounded-xl py-1 pr-1.5 text-left transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#007aff] whitespace-nowrap shrink-0"
+          onContextMenu={(e) => e.preventDefault()}
+          onDragStart={(e) => e.preventDefault()}
+          style={{ WebkitTouchCallout: 'none', userSelect: 'none' }}
+          className="group/logo flex select-none items-center gap-2 rounded-xl py-1 pr-1.5 text-left transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#007aff] whitespace-nowrap shrink-0"
         >
-          <img
-            src="/assets/aistudio/logo_7469b5bc.png"
-            alt="Logo REFLIX"
-            className="h-7 w-7 shrink-0 object-contain brightness-[0.35] contrast-125 transition-transform duration-150 group-hover/logo:scale-[1.04] dark:brightness-125 dark:contrast-110 sm:h-8 sm:w-8"
+          <ProtectedBrandLogo
+            interactiveParent
+            className="h-8 w-8 transition-transform duration-150 group-hover/logo:scale-[1.04] sm:h-9 sm:w-9"
           />
           <span className="font-brand text-base font-bold tracking-[0.09em] text-[#111318] dark:text-[#f5f5f7] sm:text-lg">
             REFLIX

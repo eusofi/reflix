@@ -21,6 +21,7 @@ import {
   saveTasteProfile,
   type TasteProfile,
 } from '../utils/tasteProfile';
+import { ContinueWatchingSection } from './ContinueWatchingSection';
 import { CuratedBrowseSections } from './CuratedBrowseSections';
 import { FeaturedSpotlight } from './FeaturedSpotlight';
 import { FloatingHeader } from './FloatingHeader';
@@ -28,6 +29,7 @@ import { MediaCard } from './MediaCard';
 import { MediaInfoModal } from './MediaInfoModal';
 import { PlatformShowcaseView } from './PlatformShowcaseView';
 import { SettingsModal } from './SettingsModal';
+import { SnowfallOverlay } from './SnowfallOverlay';
 import { StreamingPlatformsRail } from './StreamingPlatformsRail';
 import { TopTenSection } from './TopTenSection';
 import { WatchView } from './WatchView';
@@ -39,6 +41,41 @@ export function DevCatalogPreview() {
     const raw = new URLSearchParams(window.location.search).get('platform');
     return getPlatformBySlug(raw)?.slug ?? null;
   }, []);
+
+  const showContinueWatchingPreview = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('cw') === '1';
+  }, []);
+
+  const previewContinueWatchingItems = useMemo(() => {
+    if (!showContinueWatchingPreview) return [];
+    const movie = CURATED_CATALOG.find((item) => item.mediaType === 'movie');
+    const tv = CURATED_CATALOG.find((item) => item.mediaType === 'tv');
+    return [
+      ...(tv
+        ? [
+            {
+              media: tv,
+              currentTime: 960,
+              duration: 2880,
+              season: 1,
+              episode: 2,
+              updatedAt: Date.now() - 1000,
+            },
+          ]
+        : []),
+      ...(movie
+        ? [
+            {
+              media: movie,
+              currentTime: 2400,
+              duration: 9960,
+              updatedAt: Date.now(),
+            },
+          ]
+        : []),
+    ];
+  }, [showContinueWatchingPreview]);
 
   const [isDark, setIsDark] = useState<boolean>(
     () =>
@@ -176,6 +213,7 @@ export function DevCatalogPreview() {
         isPlatformThemeActive ? 'platform-theme-dark text-[#f5f5f7]' : ''
       }`}
     >
+      {!selectedMedia && <SnowfallOverlay />}
       {isPlatformThemeActive && selectedPlatformConfig && (
         <div
           aria-hidden="true"
@@ -260,6 +298,17 @@ export function DevCatalogPreview() {
                 onToggleWatchlist={toggleWatchlist}
               />
             )}
+
+            {activeSection === 'home' &&
+              debouncedQuery.length === 0 &&
+              previewContinueWatchingItems.length > 0 && (
+                <ContinueWatchingSection
+                  items={previewContinueWatchingItems}
+                  onResume={(entry) => handleOpenMedia(entry.media)}
+                  onMarkCompleted={() => {}}
+                  onDismiss={() => {}}
+                />
+              )}
 
             {(activeSection === 'home' || activeSection === 'trending') &&
               debouncedQuery.length === 0 && (

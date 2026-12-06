@@ -34,6 +34,8 @@ import {
   verifyProfilePin,
 } from '../utils/accessControl';
 import { ProfileAvatarVisual } from './ProfileAvatarVisual';
+import { ProtectedBrandLogo } from './ProtectedBrandLogo';
+import { SnowfallOverlay } from './SnowfallOverlay';
 
 export interface SaveProfilePayload {
   id?: string;
@@ -418,6 +420,7 @@ export function ProfileGateScreen({
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/45 via-[#050507]/75 to-[#050507]"
       />
+      <SnowfallOverlay density={46} />
 
       {/* Top bar */}
       <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 px-5 py-5 sm:px-8">
@@ -439,16 +442,20 @@ export function ProfileGateScreen({
               <span>Voltar</span>
             </button>
           ) : (
-            <>
-              <img
-                src="/assets/aistudio/logo_7469b5bc.png"
-                alt="Logo REFLIX"
-                className="h-7 w-7 shrink-0 object-contain brightness-125 drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)] sm:h-8 sm:w-8"
+            <div
+              onContextMenu={(e) => e.preventDefault()}
+              onDragStart={(e) => e.preventDefault()}
+              style={{ WebkitTouchCallout: 'none', userSelect: 'none' }}
+              className="flex select-none items-center gap-2"
+            >
+              <ProtectedBrandLogo
+                surface="dark"
+                className="h-8 w-8 drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)] sm:h-9 sm:w-9"
               />
               <span className="font-brand text-lg font-bold tracking-[0.09em] text-white sm:text-xl">
                 REFLIX
               </span>
-            </>
+            </div>
           )}
         </div>
 

@@ -11,8 +11,11 @@ import {
   loadPreferredSource,
   normalizeStremioManifestUrl,
   normalizeStremioStream,
+  parseSeasonEpisodeTag,
   parseStremioManifest,
+  pickBestCinemetaMatch,
   pickPreferredPlayableStream,
+  rankAndFilterStreams,
   sanitizeTrackerUrl,
 } from './stremio';
 
@@ -91,7 +94,7 @@ test('buildStremioVideoIds builds tt and tmdb video IDs for movies and episodes'
   );
 });
 
-test('normalizeStremioStream preserves Torrentio fileIdx, trackers, filename, and builds playable URL', () => {
+test('normalizeStremioStream preserves Torrentio fileIdx, trackers, filename, and builds unique hashed UIDs', () => {
   const addon = { id: 'com.stremio.torrentio.addon', name: 'Torrentio' };
 
   const hls = normalizeStremioStream(
@@ -99,8 +102,14 @@ test('normalizeStremioStream preserves Torrentio fileIdx, trackers, filename, an
     addon,
     0
   );
+  const hlsEp2 = normalizeStremioStream(
+    { name: '1080p Dublado', url: 'https://cdn.example.com/video/ep2/master.m3u8' },
+    addon,
+    0
+  );
   assert.equal(hls?.kind, 'direct');
   assert.equal(hls?.isHls, true);
+  assert.notEqual(hls?.uid, hlsEp2?.uid);
   assert.equal(getPlayableStreamUrl(hls), 'https://cdn.example.com/video/master.m3u8');
 
   const torrent = normalizeStremioStream(
@@ -208,4 +217,84 @@ test('ensureDefaultMemberAddons auto-installs FenixFlix and preserves user addon
   assert.equal(disabledFenix.length, 2);
   assert.equal(disabledFenix[0].enabled, false);
   assert.equal(loadPreferredSource(), 'stremio');
+});
+
+test('pickBestCinemetaMatch selects exact title and release year over homonyms', () => {
+  const matched = pickBestCinemetaMatch(
+    [
+      { id: 'tt2056366', name: 'The Carrie Diaries', releaseInfo: '2013-2014' },
+      { id: 'tt11540908', name: 'Carrie', releaseInfo: '2026-' },
+    ],
+    {
+      title: 'Carrie, a Estranha',
+      originalTitle: 'Carrie',
+      releaseYear: '2026',
+    }
+  );
+  assert.equal(matched, 'tt11540908');
+});
+
+test('parseSeasonEpisodeTag extracts SxxExx and folder paths cleanly', () => {
+  assert.deepEqual(
+    parseSeasonEpisodeTag('https://vods06.trendtopbr.org/series/Carrie%20a%20Estranha/S01/S01E02.mp4'),
+    { season: 1, episode: 2 }
+  );
+  assert.deepEqual(parseSeasonEpisodeTag('Show.2x11.1080p.mkv'), {
+    season: 2,
+    episode: 11,
+  });
+  assert.equal(parseSeasonEpisodeTag('https://cdn.example.com/movies/carrie-2026.mp4'), null);
+});
+
+test('rankAndFilterStreams demotes Black / wrong-runtime / wrong-episode streams and prioritizes Farah & Hypex', () => {
+  const addon = { id: 'com.fenixflix', name: 'FenixFlix' };
+  const wrongBlack = normalizeStremioStream(
+    {
+      name: 'FenixFlix · Black',
+      title: 'Black · Dublado · 1080p',
+      url: 'https://fenixflix.fenixhub.online/stream/black-1',
+    },
+    addon,
+    0
+  )!;
+  const wrongEpisode = normalizeStremioStream(
+    {
+      name: 'FenixFlix · Mirror',
+      title: 'Mirror · 1080p',
+      url: 'https://cdn.example.com/Carrie/S01/S01E01.mp4',
+    },
+    addon,
+    1
+  )!;
+  const realFarah = normalizeStremioStream(
+    {
+      name: 'FenixFlix · Farah',
+      title: 'Farah · Dublado · 1080p',
+      url: 'https://fenixflix.fenixhub.online/stream/farah-2',
+    },
+    addon,
+    2
+  )!;
+
+  const ranked = rankAndFilterStreams([wrongBlack, wrongEpisode, realFarah], {
+    mediaType: 'tv',
+    title: 'Carrie, a Estranha',
+    originalTitle: 'Carrie',
+    releaseYear: '2026',
+    season: 1,
+    episode: 2,
+    expectedRuntimeMinutes: 56,
+    resolvedUrlsByUid: {
+      [wrongBlack.uid]: 'https://vellocecdn.click/series/abc123.mp4',
+      [realFarah.uid]:
+        'https://vods06.trendtopbr.org/Carrie%20a%20Estranha/S01/S01E02.mp4',
+    },
+    probedDurationSecByUid: {
+      [wrongBlack.uid]: 2490, // ~41.5m (The Carrie Diaries)
+      [realFarah.uid]: 3311, // ~55.2m (Carrie 2026)
+    },
+  });
+
+  assert.equal(ranked[0]?.uid, realFarah.uid);
+  assert.equal(ranked[ranked.length - 1]?.uid, wrongEpisode.uid);
 });

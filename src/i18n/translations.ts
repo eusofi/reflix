@@ -181,6 +181,8 @@ const PT_BR: TranslationCatalog = {
   tasteProfileEmpty: 'Assista a filmes ou séries para personalizar suas sugestões.',
   backButton: 'Voltar',
   categories: {
+    'filmes-de-natal': 'Filmes de Natal',
+    'espetaculos-de-natal': 'Espetáculos de Natal',
     'acao-aventura': 'Ação e Aventura',
     'ficcao-fantasia': 'Ficção Científica e Fantasia',
     romance: 'Romance',
@@ -296,6 +298,8 @@ const EN_US: TranslationCatalog = {
   tasteProfileEmpty: 'Watch movies or series to personalize your recommendations.',
   backButton: 'Back',
   categories: {
+    'filmes-de-natal': 'Christmas Movies',
+    'espetaculos-de-natal': 'Christmas Shows',
     'acao-aventura': 'Action & Adventure',
     'ficcao-fantasia': 'Sci-Fi & Fantasy',
     romance: 'Romance',
@@ -406,6 +410,8 @@ const ES_ES: TranslationCatalog = {
   tasteProfileEmpty: 'Mira películas o series para personalizar tus sugerencias.',
   backButton: 'Volver',
   categories: {
+    'filmes-de-natal': 'Películas de Navidad',
+    'espetaculos-de-natal': 'Series de Navidad',
     'acao-aventura': 'Acción y Aventura',
     'ficcao-fantasia': 'Ciencia Ficción y Fantasía',
     romance: 'Romance',
@@ -514,6 +520,8 @@ const FR_FR: TranslationCatalog = {
   tasteProfileEmpty: 'Regardez des films ou séries pour personnaliser vos suggestions.',
   backButton: 'Retour',
   categories: {
+    'filmes-de-natal': 'Films de Noël',
+    'espetaculos-de-natal': 'Séries de Noël',
     'acao-aventura': 'Action et Aventure',
     'ficcao-fantasia': 'Science-Fiction et Fantastique',
     romance: 'Romance',
@@ -597,6 +605,8 @@ const DE_DE: TranslationCatalog = {
   tasteProfileEmpty: 'Schauen Sie Filme oder Serien für persönliche Empfehlungen.',
   backButton: 'Zurück',
   categories: {
+    'filmes-de-natal': 'Weihnachtsfilme',
+    'espetaculos-de-natal': 'Weihnachtsserien',
     'acao-aventura': 'Action & Abenteuer',
     'ficcao-fantasia': 'Sci-Fi & Fantasy',
     romance: 'Romantik',
@@ -668,6 +678,8 @@ const IT_IT: TranslationCatalog = {
   tasteProfileEmpty: 'Guarda film o serie per personalizzare i suggerimenti.',
   backButton: 'Indietro',
   categories: {
+    'filmes-de-natal': 'Film di Natale',
+    'espetaculos-de-natal': 'Serie di Natale',
     'acao-aventura': 'Azione e Avventura',
     'ficcao-fantasia': 'Fantascienza e Fantasy',
     romance: 'Romantico',
@@ -737,6 +749,8 @@ const JA_JP: TranslationCatalog = {
   tasteProfileEmpty: '作品を視聴すると好みに合わせたおすすめが表示されます。',
   backButton: '戻る',
   categories: {
+    'filmes-de-natal': 'クリスマス映画',
+    'espetaculos-de-natal': 'クリスマス番組',
     'acao-aventura': 'アクション＆アドベンチャー',
     'ficcao-fantasia': 'SF＆ファンタジー',
     romance: 'ロマンス',
@@ -807,6 +821,8 @@ const KO_KR: TranslationCatalog = {
   tasteProfileEmpty: '영화나 시리즈를 시청하면 맞춤 추천이 생성됩니다.',
   backButton: '뒤로',
   categories: {
+    'filmes-de-natal': '크리스마스 영화',
+    'espetaculos-de-natal': '크리스마스 시리즈',
     'acao-aventura': '액션 & 어드벤처',
     'ficcao-fantasia': 'SF & 판타지',
     romance: '로맨스',
@@ -876,6 +892,8 @@ const RU_RU: TranslationCatalog = {
   tasteProfileEmpty: 'Смотрите фильмы и сериалы, чтобы настроить рекомендации.',
   backButton: 'Назад',
   categories: {
+    'filmes-de-natal': 'Рождественские фильмы',
+    'espetaculos-de-natal': 'Рождественские шоу',
     'acao-aventura': 'Боевики и приключения',
     'ficcao-fantasia': 'Фантастика и фэнтези',
     romance: 'Мелодрамы и романтика',
@@ -945,6 +963,8 @@ const ZH_CN: TranslationCatalog = {
   tasteProfileEmpty: '观看电影或剧集后，将为您推荐同类型作品。',
   backButton: '返回',
   categories: {
+    'filmes-de-natal': '圣诞电影',
+    'espetaculos-de-natal': '圣诞剧集',
     'acao-aventura': '动作与冒险',
     'ficcao-fantasia': '科幻与奇幻',
     romance: '爱情',

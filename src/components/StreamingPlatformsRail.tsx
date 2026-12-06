@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { STREAMING_PLATFORMS } from '../data/streamingPlatforms';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { StreamingPlatformSlug } from '../types/media';
+import { CardSnowCap } from './CardSnowCap';
 import {
   EdgeFadeHorizontalRail,
   type EdgeFadeHorizontalRailHandle,
@@ -104,6 +105,7 @@ export function StreamingPlatformsRail({
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-white/[0.04] transition-opacity duration-200 group-hover:opacity-75"
               />
+              <CardSnowCap variant="wide" />
             </button>
           );
         })}

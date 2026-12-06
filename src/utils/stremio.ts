@@ -347,6 +347,318 @@ export function buildStremioVideoIds(params: {
   return Array.from(new Set(candidates));
 }
 
+export function hashStreamIdentity(value: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+export function normalizeCinemetaComparableTitle(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function pickBestCinemetaMatch(
+  metas: readonly {
+    id?: string;
+    imdb_id?: string;
+    name?: string;
+    year?: string | number;
+    releaseInfo?: string;
+  }[],
+  options: {
+    title?: string;
+    originalTitle?: string;
+    releaseYear?: string;
+  }
+): string | undefined {
+  const targetTitles = [options.originalTitle, options.title]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map(normalizeCinemetaComparableTitle)
+    .filter(Boolean);
+
+  const targetYear =
+    typeof options.releaseYear === 'string' && /^\d{4}/.test(options.releaseYear.trim())
+      ? options.releaseYear.trim().slice(0, 4)
+      : '';
+
+  let bestId: string | undefined;
+  let bestScore = -Infinity;
+
+  metas.forEach((meta, idx) => {
+    const candidateId = String(meta?.imdb_id || meta?.id || '').trim();
+    if (!/^tt\d+$/i.test(candidateId)) return;
+
+    let score = -idx * 2;
+    const candidateName = normalizeCinemetaComparableTitle(meta?.name || '');
+
+    if (candidateName && targetTitles.length > 0) {
+      let matchedTitleScore = 0;
+      for (const target of targetTitles) {
+        if (candidateName === target) {
+          matchedTitleScore = Math.max(matchedTitleScore, 120);
+        } else if (
+          candidateName.startsWith(`${target} `) ||
+          candidateName.endsWith(` ${target}`)
+        ) {
+          matchedTitleScore = Math.max(matchedTitleScore, 55);
+        } else if (candidateName.includes(target)) {
+          matchedTitleScore = Math.max(matchedTitleScore, 30);
+        }
+      }
+      score += matchedTitleScore > 0 ? matchedTitleScore : -25;
+    }
+
+    const rawYear = String(meta?.year ?? meta?.releaseInfo ?? '').trim();
+    const yearMatch = rawYear.match(/\d{4}/)?.[0] ?? '';
+    if (targetYear && yearMatch) {
+      if (yearMatch === targetYear) {
+        score += 45;
+      } else {
+        const diff = Math.abs(Number(yearMatch) - Number(targetYear));
+        score -= Math.min(80, diff * 12);
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = candidateId;
+    }
+  });
+
+  return bestId;
+}
+
+export function parseSeasonEpisodeTag(
+  textOrUrl: string
+): { season: number; episode: number } | null {
+  if (!textOrUrl) return null;
+  let decoded = textOrUrl;
+  try {
+    decoded = decodeURIComponent(textOrUrl);
+  } catch {
+    // Keep original text if URL decoding fails
+  }
+
+  const sxe = decoded.match(/(?:^|[^a-z0-9])s(\d{1,2})\s*[-_.]?\s*e(\d{1,3})(?:$|[^a-z0-9])/i);
+  if (sxe) {
+    const s = Number(sxe[1]);
+    const e = Number(sxe[2]);
+    if (Number.isInteger(s) && Number.isInteger(e) && s > 0 && e > 0) {
+      return { season: s, episode: e };
+    }
+  }
+
+  const slashPath = decoded.match(/\/s(\d{1,2})\/(?:e|ep)?(\d{1,3})(?:\.[a-z0-9]+|$|\/)/i);
+  if (slashPath) {
+    const s = Number(slashPath[1]);
+    const e = Number(slashPath[2]);
+    if (Number.isInteger(s) && Number.isInteger(e) && s > 0 && e > 0) {
+      return { season: s, episode: e };
+    }
+  }
+
+  const cross = decoded.match(/(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?:$|[^a-z0-9])/i);
+  if (cross) {
+    const s = Number(cross[1]);
+    const e = Number(cross[2]);
+    if (Number.isInteger(s) && Number.isInteger(e) && s > 0 && e > 0) {
+      return { season: s, episode: e };
+    }
+  }
+
+  return null;
+}
+
+const STREAM_STOPWORDS = new Set([
+  'the',
+  'a',
+  'an',
+  'o',
+  'as',
+  'os',
+  'de',
+  'do',
+  'da',
+  'dos',
+  'das',
+  'e',
+  'and',
+  'of',
+  'in',
+  'la',
+  'el',
+]);
+
+function extractSignificantTitleTokens(value?: string): string[] {
+  if (!value) return [];
+  return normalizeCinemetaComparableTitle(value)
+    .split(' ')
+    .filter((token) => token.length >= 4 && !STREAM_STOPWORDS.has(token));
+}
+
+export function rankAndFilterStreams(
+  streams: readonly StremioStreamItem[],
+  context: {
+    mediaType: MediaType;
+    title?: string;
+    originalTitle?: string;
+    releaseYear?: string;
+    season?: number;
+    episode?: number;
+    expectedRuntimeMinutes?: number | null;
+    resolvedUrlsByUid?: Readonly<Record<string, string>>;
+    probedDurationSecByUid?: Readonly<Record<string, number>>;
+  }
+): StremioStreamItem[] {
+  const {
+    mediaType,
+    title,
+    originalTitle,
+    season = 1,
+    episode = 1,
+    expectedRuntimeMinutes,
+    resolvedUrlsByUid = {},
+    probedDurationSecByUid = {},
+  } = context;
+
+  const expectedTokens = Array.from(
+    new Set([
+      ...extractSignificantTitleTokens(title),
+      ...extractSignificantTitleTokens(originalTitle),
+    ])
+  );
+  const expectedRuntimeSec =
+    typeof expectedRuntimeMinutes === 'number' &&
+    Number.isFinite(expectedRuntimeMinutes) &&
+    expectedRuntimeMinutes >= 15
+      ? expectedRuntimeMinutes * 60
+      : null;
+
+  const scored = streams.map((stream, originalIndex) => {
+    const resolvedUrl = resolvedUrlsByUid[stream.uid] || stream.url || '';
+    const inspectText = [
+      resolvedUrl,
+      stream.filename || '',
+      stream.label || '',
+      stream.description || '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const lowerAll = inspectText.toLowerCase();
+    const lowerUrl = resolvedUrl.toLowerCase();
+
+    let score = 0;
+
+    if (stream.kind === 'direct') score += 20;
+    else if (stream.kind === 'torrent') score += 5;
+
+    // Provider precision heuristics based on observed FenixFlix upstream mirrors
+    if (/cdn\.jucabala\.lat|trendtopbr\.org|farah|hypex|crown|zeus/i.test(inspectText)) {
+      score += 32;
+    }
+    if (/hollymovies|embedplayer2\.xyz/i.test(inspectText)) {
+      score += 18;
+    }
+    if (/vellocecdn\.click|\bblack\b/i.test(inspectText)) {
+      score -= 48;
+    }
+
+    if (mediaType === 'tv') {
+      if (/\/(?:movie|movies|filme|filmes)\//i.test(lowerUrl)) {
+        score -= 90;
+      }
+      if (/\/(?:series|tv|episod)/i.test(lowerUrl)) {
+        score += 12;
+      }
+      const parsedEp = parseSeasonEpisodeTag(
+        `${resolvedUrl} ${stream.filename || ''} ${stream.description || ''}`
+      );
+      if (parsedEp) {
+        if (parsedEp.season === season && parsedEp.episode === episode) {
+          score += 65;
+        } else {
+          score -= 240;
+        }
+      }
+    } else {
+      if (/\/(?:series|temporada)\//i.test(lowerUrl)) {
+        score -= 80;
+      }
+      const parsedEp = parseSeasonEpisodeTag(`${resolvedUrl} ${stream.filename || ''}`);
+      if (parsedEp) {
+        score -= 80;
+      }
+    }
+
+    // Check title slug presence in resolved file path / filename (without penalizing opaque IDs)
+    const normalizedPathText = normalizeCinemetaComparableTitle(
+      `${resolvedUrl} ${stream.filename || ''}`
+    );
+    if (expectedTokens.length > 0 && normalizedPathText) {
+      const matchedCount = expectedTokens.filter((tok) =>
+        normalizedPathText.includes(tok)
+      ).length;
+      if (matchedCount > 0) {
+        score += Math.min(36, matchedCount * 18);
+      }
+      if (
+        normalizedPathText.includes('diaries') &&
+        !expectedTokens.includes('diaries')
+      ) {
+        score -= 120;
+      }
+    }
+
+    // Runtime verification against TMDB episode/movie runtime when duration was probed
+    const probedSec = probedDurationSecByUid[stream.uid];
+    if (expectedRuntimeSec && typeof probedSec === 'number' && probedSec > 60) {
+      const diffRatio = Math.abs(probedSec - expectedRuntimeSec) / expectedRuntimeSec;
+      if (diffRatio <= 0.14) {
+        score += 45;
+      } else if (diffRatio >= 0.22) {
+        score -= 125;
+      }
+    }
+
+    // Prefer crisp HD streams cleanly when accuracy scores tie
+    if (/\b1080p\b|\bfhd\b/i.test(lowerAll)) score += 6;
+    else if (/\b4k\b|\b2160p\b/i.test(lowerAll)) score += 5;
+    else if (/\b720p\b|\bhd\b/i.test(lowerAll)) score += 3;
+
+    const dedupeKey =
+      stream.kind === 'direct'
+        ? `direct:${resolvedUrl || stream.url || stream.uid}`
+        : stream.kind === 'torrent'
+          ? `torrent:${stream.infoHash}:${stream.fileIdx ?? ''}`
+          : `ext:${stream.externalUrl || stream.uid}`;
+
+    return { stream, score, originalIndex, dedupeKey };
+  });
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.originalIndex - b.originalIndex;
+  });
+
+  const seenKeys = new Set<string>();
+  const deduped: StremioStreamItem[] = [];
+  for (const entry of scored) {
+    if (seenKeys.has(entry.dedupeKey)) continue;
+    seenKeys.add(entry.dedupeKey);
+    deduped.push(entry.stream);
+  }
+  return deduped;
+}
+
 export function normalizeStremioStream(
   raw: unknown,
   addon: { id: string; name: string },
@@ -406,7 +718,7 @@ export function normalizeStremioStream(
 
   if (directUrl) {
     return {
-      uid: `${addon.id}-direct-${index}`,
+      uid: `${addon.id}-direct-${index}-${hashStreamIdentity(directUrl)}`,
       addonId: addon.id,
       addonName: addon.name,
       kind: 'direct',
@@ -426,7 +738,7 @@ export function normalizeStremioStream(
       filename || label
     )}${trackerParams}`;
     return {
-      uid: `${addon.id}-torrent-${index}`,
+      uid: `${addon.id}-torrent-${index}-${hashStreamIdentity(`${cleanHash}:${fileIdx ?? ''}`)}`,
       addonId: addon.id,
       addonName: addon.name,
       kind: 'torrent',
@@ -442,7 +754,7 @@ export function normalizeStremioStream(
 
   if (externalUrl) {
     return {
-      uid: `${addon.id}-ext-${index}`,
+      uid: `${addon.id}-ext-${index}-${hashStreamIdentity(externalUrl)}`,
       addonId: addon.id,
       addonName: addon.name,
       kind: 'external',

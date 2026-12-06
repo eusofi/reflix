@@ -17,7 +17,44 @@ export interface CategoryShelfData {
   items: MediaItem[];
 }
 
+export const CHRISTMAS_MOVIE_TMDB_IDS = [
+  771,     // Home Alone (Esqueceram de Mim)
+  772,     // Home Alone 2: Lost in New York
+  10719,   // Elf (Um Duende em Nova York)
+  508965,  // Klaus
+  360920,  // The Grinch (2018)
+  8871,    // How the Grinch Stole Christmas (2000)
+  1581,    // The Holiday (O Amor Não Tira Férias)
+  527774,  // Christmas Chronicles (Crônicas de Natal) - alt/popular holiday
+] as const;
+
+export const CHRISTMAS_TV_TMDB_IDS = [
+  88329,   // Hawkeye (Gavião Arqueiro)
+  95479,   // Dash & Lily
+  194766,  // The Santa Clauses (Meu Papai é Noel)
+  94954,   // Home for Christmas (Namorado de Natal)
+  114410,  // Over Christmas / Holiday series
+] as const;
+
 export const PORTUGUESE_CATEGORY_SHELVES: CatalogCategoryConfig[] = [
+  {
+    id: 'filmes-de-natal',
+    title: 'Filmes de Natal',
+    movieGenreExpr: '35|10751|16|14',
+    tvGenreExpr: '35|10751',
+    seedGenreIds: [10751, 35, 16, 14],
+    supportedScopes: ['all', 'movie'],
+    tmdbExtraParams: { with_keywords: '207317', 'vote_count.gte': 120 },
+  },
+  {
+    id: 'espetaculos-de-natal',
+    title: 'Espetáculos de Natal',
+    movieGenreExpr: '35|10751',
+    tvGenreExpr: '35|10751|18|10759',
+    seedGenreIds: [10751, 35, 10759, 18],
+    supportedScopes: ['all', 'tv'],
+    tmdbExtraParams: { with_keywords: '207317', 'vote_count.gte': 20 },
+  },
   {
     id: 'acao-aventura',
     title: 'Ação e Aventura',

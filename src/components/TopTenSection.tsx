@@ -8,6 +8,7 @@ import {
   EdgeFadeHorizontalRail,
   type EdgeFadeHorizontalRailHandle,
 } from './EdgeFadeHorizontalRail';
+import { CardSnowCap } from './CardSnowCap';
 import { MediaPoster } from './MediaPoster';
 
 type TopTenFilter = 'all' | 'movie' | 'tv';
@@ -183,6 +184,7 @@ export function TopTenSection({ onSelect }: TopTenSectionProps) {
                     item={item}
                     className="h-full w-full transition-transform duration-300 ease-out group-hover:scale-[1.035]"
                   />
+                  <CardSnowCap variant="poster" />
                 </button>
               </div>
             );

@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { ProtectedBrandLogo } from './ProtectedBrandLogo';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -34,11 +35,9 @@ export class ErrorBoundary extends Component<
       return (
         <div className="flex min-h-screen items-center justify-center bg-[#050507] px-4 text-[#f2f3f5]">
           <div className="glass-panel max-w-md rounded-3xl p-7 text-center">
-            <img
-              src="/assets/aistudio/logo_7469b5bc.png"
-              alt="Logo REFLIX"
-              className="mx-auto h-10 w-10 object-contain brightness-125"
-            />
+            <div className="mx-auto flex justify-center">
+              <ProtectedBrandLogo surface="dark" className="h-12 w-12" />
+            </div>
             <h1 className="mt-4 font-display text-lg font-semibold">
               Algo deu errado ao carregar o REFLIX
             </h1>

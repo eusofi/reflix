@@ -1,4 +1,6 @@
 import {
+  CHRISTMAS_MOVIE_TMDB_IDS,
+  CHRISTMAS_TV_TMDB_IDS,
   PORTUGUESE_CATEGORY_SHELVES,
   type CatalogCategoryConfig,
   type CategoryShelfData,
@@ -101,12 +103,49 @@ export function deduplicateCategoryShelves(
     .filter((shelf) => shelf.items.length > 0);
 }
 
+const CHRISTMAS_MOVIE_ID_SET = new Set<number>(CHRISTMAS_MOVIE_TMDB_IDS);
+const CHRISTMAS_TV_ID_SET = new Set<number>(CHRISTMAS_TV_TMDB_IDS);
+
 export function buildSeedCategoryShelves(
   scope: CategoryScope,
   sourceCatalog: MediaItem[] = CURATED_CATALOG
 ): CategoryShelfData[] {
   const categories = getCategoriesForScope(scope);
   const rawShelves: CategoryShelfData[] = categories.map((cat) => {
+    if (cat.id === 'filmes-de-natal') {
+      const holidayMovies = sourceCatalog.filter(
+        (item) => item.mediaType === 'movie' && CHRISTMAS_MOVIE_ID_SET.has(item.id)
+      );
+      const familyFallback = sourceCatalog.filter(
+        (item) =>
+          item.mediaType === 'movie' &&
+          !CHRISTMAS_MOVIE_ID_SET.has(item.id) &&
+          item.genreIds.some((gid) => cat.seedGenreIds.includes(gid))
+      );
+      return {
+        id: cat.id,
+        title: cat.title,
+        items: [...holidayMovies, ...familyFallback],
+      };
+    }
+
+    if (cat.id === 'espetaculos-de-natal') {
+      const holidayTv = sourceCatalog.filter(
+        (item) => item.mediaType === 'tv' && CHRISTMAS_TV_ID_SET.has(item.id)
+      );
+      const familyFallback = sourceCatalog.filter(
+        (item) =>
+          item.mediaType === 'tv' &&
+          !CHRISTMAS_TV_ID_SET.has(item.id) &&
+          item.genreIds.some((gid) => cat.seedGenreIds.includes(gid))
+      );
+      return {
+        id: cat.id,
+        title: cat.title,
+        items: [...holidayTv, ...familyFallback],
+      };
+    }
+
     const matching = sourceCatalog.filter((item) => {
       if (scope !== 'all' && item.mediaType !== scope) return false;
       return item.genreIds.some((gid) => cat.seedGenreIds.includes(gid));

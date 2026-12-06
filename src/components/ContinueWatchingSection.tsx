@@ -11,6 +11,7 @@ import {
   buildTitleLogoCacheKey,
   useResolvedTitleLogos,
 } from '../utils/titleLogoCache';
+import { CardSnowCap } from './CardSnowCap';
 import { ProtectedTitleLogo } from './ProtectedTitleLogo';
 
 interface ContinueWatchingSectionProps {
@@ -39,7 +40,7 @@ export function ContinueWatchingSection({
   const scrollByOffset = (direction: -1 | 1) => {
     const el = scrollerRef.current;
     if (!el) return;
-    el.scrollBy({ left: direction * 380, behavior: 'smooth' });
+    el.scrollBy({ left: direction * 460, behavior: 'smooth' });
   };
 
   return (
@@ -95,16 +96,16 @@ export function ContinueWatchingSection({
           return (
             <article
               key={key}
-              className="group relative w-[248px] shrink-0 snap-start sm:w-[320px] lg:w-[356px]"
+              className="group relative w-[294px] shrink-0 snap-start sm:w-[376px] md:w-[412px] lg:w-[448px]"
             >
-              <div className="relative aspect-[16/10] w-full overflow-hidden rounded-[2px] bg-[#1c1d22] ring-1 ring-black/[0.08] dark:ring-white/[0.12]">
+              <div className="relative aspect-[16/11] w-full overflow-hidden rounded-[2px] bg-[#1c1d22] shadow-[0_12px_28px_rgba(0,0,0,0.2)] ring-1 ring-black/[0.08] dark:shadow-[0_14px_34px_rgba(0,0,0,0.48)] dark:ring-white/[0.12]">
                 {/* Top-left remaining-time tab */}
-                <div className="pointer-events-none absolute left-0 top-0 z-20 rounded-br-lg bg-[#eef2f7]/95 px-3 py-1 text-xs font-semibold tracking-tight text-[#1d1d1f] dark:bg-[#1c1d22]/95 dark:text-[#f2f3f5]">
+                <div className="pointer-events-none absolute left-0 top-0 z-30 rounded-br-lg bg-[#eef2f7]/95 px-3 py-1 text-xs font-semibold tracking-tight text-[#1d1d1f] dark:bg-[#1c1d22]/95 dark:text-[#f2f3f5]">
                   {remainingLabel}
                 </div>
 
                 {/* Top-right circular glass actions: mark watched / remove */}
-                <div className="absolute right-2.5 top-2.5 z-20 flex items-center gap-1.5">
+                <div className="absolute right-2.5 top-2.5 z-30 flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => onMarkCompleted(key)}
@@ -219,6 +220,7 @@ export function ContinueWatchingSection({
                     />
                   </div>
                 </button>
+                <CardSnowCap variant="wide" />
               </div>
 
               {/* Caption below card matching reference layout */}
