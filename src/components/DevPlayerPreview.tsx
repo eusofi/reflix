@@ -69,6 +69,7 @@ export function DevPlayerPreview() {
   }, [queryId, queryType]);
 
   const [selectedItem, setSelectedItem] = useState<MediaItem>(sampleItem);
+  const [previewEpisode, setPreviewEpisode] = useState<number>(1);
   const [selectedStream, setSelectedStream] = useState<StremioStreamItem>(
     PREVIEW_SAMPLE_STREAMS[0]
   );
@@ -94,6 +95,7 @@ export function DevPlayerPreview() {
 
   useEffect(() => {
     setSelectedItem(sampleItem);
+    setPreviewEpisode(1);
   }, [sampleItem]);
 
   useEffect(() => {
@@ -101,6 +103,16 @@ export function DevPlayerPreview() {
     if (isDark) root.classList.add('dark');
     else root.classList.remove('dark');
   }, [isDark]);
+
+  const previewNextEpisode =
+    selectedItem.mediaType === 'tv' && previewEpisode < 3
+      ? {
+          season: 1,
+          episode: previewEpisode + 1,
+          episodeName: `Episódio ${previewEpisode + 1}`,
+          isNextSeason: false,
+        }
+      : null;
 
   return (
     <div className="flex min-h-screen flex-col text-[#1d1d1f] dark:text-[#f5f5f7]">
@@ -141,16 +153,23 @@ export function DevPlayerPreview() {
 
             <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black shadow-[0_20px_54px_rgba(0,0,0,0.65)] sm:rounded-2xl">
               <StremioStreamPlayer
-                key={selectedStream.uid}
-                streamIdentityKey={selectedStream.uid}
+                key={`${selectedStream.uid}-e${previewEpisode}`}
+                streamIdentityKey={`${selectedStream.uid}-e${previewEpisode}`}
                 src={selectedStream.url || '/api/dev/sample-video'}
                 poster={sampleItem.backdropUrl}
-                title={sampleItem.title}
+                title={
+                  selectedItem.mediaType === 'tv'
+                    ? `${selectedItem.title} · T1 E${previewEpisode}`
+                    : selectedItem.title
+                }
                 streamLabel={selectedStream.label}
                 addonName={selectedStream.addonName}
                 addons={previewAddons}
                 streams={PREVIEW_SAMPLE_STREAMS}
                 selectedStreamUid={selectedStream.uid}
+                nextEpisode={previewNextEpisode}
+                autoplayNextEpisode
+                onNextEpisode={() => setPreviewEpisode((ep) => ep + 1)}
                 onSelectStream={(s) => setSelectedStream(s)}
                 onOpenManageAddons={() => {}}
                 onProgress={() => {}}

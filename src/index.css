@@ -314,3 +314,18 @@ html.dark .mirror-shimmer-overlay::after,
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(120, 125, 138, 0.45);
 }
+
+@keyframes next-ep-liquid-wave {
+  0%,
+  100% {
+    transform: translateY(-4px) scaleY(1.04);
+  }
+  50% {
+    transform: translateY(4px) scaleY(0.96);
+  }
+}
+
+.next-ep-liquid-wave {
+  animation: next-ep-liquid-wave 1.15s ease-in-out infinite;
+}
+

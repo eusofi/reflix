@@ -1,11 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  readBrowserZoomMetrics,
+  resolveSantaHatVisibility,
+} from '../utils/brandLogoZoom';
 
 interface ProtectedBrandLogoProps {
   alt?: string;
   className?: string;
   surface?: 'auto' | 'dark' | 'light';
   interactiveParent?: boolean;
-  showSantaHat?: boolean;
+  showSantaHat?: boolean | 'auto';
 }
 
 const BRAND_LOGO_SRC = '/assets/aistudio/logo_7469b5bc.png';
@@ -21,19 +25,74 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+function useBrowserZoomSantaHat(mode: boolean | 'auto'): boolean {
+  const [visible, setVisible] = useState<boolean>(() =>
+    resolveSantaHatVisibility(mode)
+  );
+
+  useEffect(() => {
+    if (mode !== 'auto') {
+      setVisible(mode);
+      return;
+    }
+
+    let dprMediaQuery: MediaQueryList | null = null;
+    const sync = () => {
+      const next = resolveSantaHatVisibility('auto', readBrowserZoomMetrics());
+      setVisible(next);
+    };
+
+    const bindDprListener = () => {
+      if (dprMediaQuery) {
+        dprMediaQuery.removeEventListener('change', onDprChange);
+      }
+      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+        dprMediaQuery = window.matchMedia(
+          `(resolution: ${window.devicePixelRatio || 1}dppx)`
+        );
+        dprMediaQuery.addEventListener('change', onDprChange);
+      }
+    };
+
+    const onDprChange = () => {
+      sync();
+      bindDprListener();
+    };
+
+    sync();
+    bindDprListener();
+
+    window.addEventListener('resize', sync, { passive: true });
+    window.visualViewport?.addEventListener('resize', sync, { passive: true });
+    window.visualViewport?.addEventListener('scroll', sync, { passive: true });
+
+    return () => {
+      window.removeEventListener('resize', sync);
+      window.visualViewport?.removeEventListener('resize', sync);
+      window.visualViewport?.removeEventListener('scroll', sync);
+      if (dprMediaQuery) {
+        dprMediaQuery.removeEventListener('change', onDprChange);
+      }
+    };
+  }, [mode]);
+
+  return visible;
+}
+
 /**
- * Renders the REFLIX brand mark with a festive Santa hat PNG composited onto
- * an HTML5 <canvas>, blocking context menus, drag-saving, text selection,
- * and mobile long-press PNG downloads.
+ * Renders the REFLIX brand mark onto an HTML5 <canvas>, blocking context menus,
+ * drag-saving, text selection, and mobile long-press PNG downloads.
+ * Composites the Santa hat only when `showSantaHat` is true or browser zoom is ~50%.
  */
 export function ProtectedBrandLogo({
   alt = 'Logo REFLIX',
   className = 'h-7 w-7 sm:h-8 sm:w-8',
   surface = 'auto',
   interactiveParent = false,
-  showSantaHat = true,
+  showSantaHat = 'auto',
 }: ProtectedBrandLogoProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hatEnabled = useBrowserZoomSantaHat(showSantaHat);
   const [assets, setAssets] = useState<{
     logo: HTMLImageElement;
     hat: HTMLImageElement | null;
@@ -64,13 +123,13 @@ export function ProtectedBrandLogo({
 
     Promise.allSettled([
       loadImage(BRAND_LOGO_SRC),
-      showSantaHat ? loadImage(SANTA_HAT_SRC) : Promise.reject(new Error('disabled')),
+      hatEnabled ? loadImage(SANTA_HAT_SRC) : Promise.reject(new Error('disabled')),
     ]).then(([logoRes, hatRes]) => {
       if (cancelled) return;
       if (logoRes.status === 'fulfilled') {
         setAssets({
           logo: logoRes.value,
-          hat: hatRes.status === 'fulfilled' ? hatRes.value : null,
+          hat: hatEnabled && hatRes.status === 'fulfilled' ? hatRes.value : null,
         });
       }
     });
@@ -78,7 +137,7 @@ export function ProtectedBrandLogo({
     return () => {
       cancelled = true;
     };
-  }, [showSantaHat]);
+  }, [hatEnabled]);
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
@@ -135,6 +194,7 @@ export function ProtectedBrandLogo({
 
   return (
     <span
+      data-santa-hat={hatEnabled ? 'visible' : 'hidden'}
       onContextMenu={(e) => e.preventDefault()}
       onDragStart={(e) => e.preventDefault()}
       style={{

@@ -25,6 +25,7 @@ export function SplashScreen() {
         >
           <ProtectedBrandLogo
             surface="dark"
+            showSantaHat={false}
             className="h-16 w-16 drop-shadow-[0_4px_18px_rgba(0,0,0,0.8)] sm:h-20 sm:w-20"
           />
         </motion.div>

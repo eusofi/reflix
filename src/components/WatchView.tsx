@@ -48,6 +48,7 @@ import {
   getPlayableStreamUrl,
   pickPreferredPlayableStream,
 } from '../utils/stremio';
+import { resolveNextEpisodeTarget } from '../utils/nextEpisode';
 import { resolveSoloStremioPlaybackUrl } from '../utils/streamPlayback';
 import { useResolvedTitleLogo } from '../utils/titleLogoCache';
 import {
@@ -193,6 +194,7 @@ export function WatchView({
   });
 
   const [seasonMenuOpen, setSeasonMenuOpen] = useState<boolean>(false);
+  const [userNavigatedEpisode, setUserNavigatedEpisode] = useState<boolean>(false);
   const [loadedEpisodeImgs, setLoadedEpisodeImgs] = useState<Record<string, boolean>>({});
   const [failedEpisodeImgs, setFailedEpisodeImgs] = useState<Record<string, boolean>>({});
   const [extractedPalette, setExtractedPalette] = useState<MediaThemePalette | null>(
@@ -329,6 +331,7 @@ export function WatchView({
       currentEpisodeRef.current = initialEpisode;
       setSeason(initialSeason);
       setEpisode(initialEpisode);
+      setUserNavigatedEpisode(false);
       latestDurationRef.current = currentSourceItem.runtime
         ? currentSourceItem.runtime * 60
         : 0;
@@ -794,19 +797,26 @@ export function WatchView({
   latestEpisodeNameRef.current = activeEpisodeInfo?.name;
   episodeRuntimeRef.current = activeEpisodeInfo?.runtime ?? details.runtime ?? null;
 
-  const maxEpisodesInSeason = Math.max(
-    1,
-    episodes.length ||
-      seasonsList.find((s) => s.seasonNumber === season)?.episodeCount ||
-      1
+  const nextEpisodeTarget = useMemo(
+    () =>
+      resolveNextEpisodeTarget({
+        mediaType: details.mediaType,
+        currentSeason: season,
+        currentEpisode: episode,
+        episodes,
+        seasons: seasonsList,
+      }),
+    [details.mediaType, season, episode, episodes, seasonsList]
   );
 
   const handleSeasonChange = (newSeason: number) => {
+    setUserNavigatedEpisode(true);
     setSeason(newSeason);
     setEpisode(1);
   };
 
   const handleEpisodeSelect = (newEpisode: number, openPlayerNow = false) => {
+    setUserNavigatedEpisode(true);
     setEpisode(newEpisode);
     if (openPlayerNow) {
       setPlayerOpen(true);
@@ -815,6 +825,16 @@ export function WatchView({
       }
     }
   };
+
+  const handleAdvanceNextEpisode = useCallback(() => {
+    if (!nextEpisodeTarget) return;
+    setUserNavigatedEpisode(true);
+    if (nextEpisodeTarget.season !== season) {
+      setSeason(nextEpisodeTarget.season);
+    }
+    setEpisode(nextEpisodeTarget.episode);
+    setPlayerOpen(true);
+  }, [nextEpisodeTarget, season]);
 
   const handleStartPlayback = () => {
     setPlayerOpen(true);
@@ -840,8 +860,9 @@ export function WatchView({
     ? `${details.mediaType}:${details.id}:s${season}:e${episode}:${selectedStream.uid}:${selectedStreamPlayableUrl ?? ''}`
     : '';
   const effectiveResumeTime =
-    details.mediaType === 'tv' &&
-    (season !== initialSeason || episode !== initialEpisode)
+    userNavigatedEpisode ||
+    (details.mediaType === 'tv' &&
+      (season !== initialSeason || episode !== initialEpisode))
       ? 0
       : initialResumeTime;
 
@@ -1110,6 +1131,9 @@ export function WatchView({
                     selectedStreamUid={selectedStream.uid}
                     loadingStreams={loadingStreams}
                     compatHlsLoading={compatHlsLoading}
+                    nextEpisode={nextEpisodeTarget}
+                    autoplayNextEpisode={autoplayNextEpisode}
+                    onNextEpisode={handleAdvanceNextEpisode}
                     onSelectStream={(stream) => setSelectedStream(stream)}
                     onOpenManageAddons={onOpenSettings}
                     onTriggerCompatHls={() =>
@@ -1133,15 +1157,7 @@ export function WatchView({
                       });
                     }}
                     onEnded={() => {
-                      if (
-                        details.mediaType === 'tv' &&
-                        autoplayNextEpisode &&
-                        episode < maxEpisodesInSeason
-                      ) {
-                        handleEpisodeSelect(episode + 1);
-                      } else {
-                        onPlaybackEndedRef.current(details);
-                      }
+                      onPlaybackEndedRef.current(details);
                     }}
                     aria-label={subtitleLangRef.current || undefined}
                   />
