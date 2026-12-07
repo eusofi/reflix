@@ -41,6 +41,11 @@ import {
   type NextEpisodeTarget,
 } from '../utils/nextEpisode';
 import {
+  analyzeCreditsFrame,
+  isInCreditsDetectionWindow,
+  rgbaToLuma,
+} from '../utils/creditsDetector';
+import {
   MediabunnyCanvasEngine,
   formatMediabunnyTrackSummary,
   inspectMediaWithMediabunny,
@@ -76,6 +81,7 @@ import {
 
 interface StremioStreamPlayerProps {
   src: string;
+  creditsProbeUrl?: string;
   isHls?: boolean;
   poster?: string | null;
   title?: string;
@@ -111,6 +117,7 @@ type ActiveControlPanel = 'audio' | 'brightness' | 'mediabunny' | 'addons' | nul
 
 export function StremioStreamPlayer({
   src,
+  creditsProbeUrl,
   isHls,
   poster,
   title,
@@ -224,6 +231,8 @@ export function StremioStreamPlayer({
   });
 
   const [currentTime, setCurrentTime] = useState<number>(0);
+  const currentTimeRef = useRef<number>(0);
+  currentTimeRef.current = currentTime;
   const [duration, setDuration] = useState<number>(0);
   const [bufferedEnd, setBufferedEnd] = useState<number>(0);
   const [isScrubbing, setIsScrubbing] = useState<boolean>(false);
@@ -263,7 +272,19 @@ export function StremioStreamPlayer({
   const [nextEpisodeDismissed, setNextEpisodeDismissed] =
     useState<boolean>(false);
   const [nextEpisodeElapsedMs, setNextEpisodeElapsedMs] = useState<number>(0);
-  const nextEpisodeTriggeredRef = useRef<boolean>(false);
+  const [chapterCreditsStartSec, setChapterCreditsStartSec] = useState<
+    number | null
+  >(null);
+  const [visualCreditsAtSec, setVisualCreditsAtSec] = useState<number | null>(
+    null
+  );
+  const visualScanBlockedRef = useRef<boolean>(false);
+  const visualScanCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const prevCreditsRowActivityRef = useRef<Float32Array | null>(null);
+  const visualCreditsHitsRef = useRef<number>(0);
+  const nextEpisodeTriggeredRef = useRef<{ key: string; at: number } | null>(
+    null
+  );
   const nextEpisodeRef = useRef<NextEpisodeTarget | null>(nextEpisode);
   nextEpisodeRef.current = nextEpisode;
 
@@ -384,7 +405,12 @@ export function StremioStreamPlayer({
     setHasEnded(false);
     setNextEpisodeDismissed(false);
     setNextEpisodeElapsedMs(0);
-    nextEpisodeTriggeredRef.current = false;
+    setChapterCreditsStartSec(null);
+    setVisualCreditsAtSec(null);
+    visualScanBlockedRef.current = false;
+    prevCreditsRowActivityRef.current = null;
+    visualCreditsHitsRef.current = 0;
+    nextEpisodeTriggeredRef.current = null;
   }, [src, localFile, logicalIdentity]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Background Mediabunny metadata inspection (deferred after video metadata loads so startup bandwidth stays 100% with the player)
@@ -1496,6 +1522,210 @@ export function StremioStreamPlayer({
   };
 
   const hasNextEpisodeTarget = Boolean(nextEpisode && onNextEpisode);
+  const nextEpisodeKey = nextEpisode
+    ? `${nextEpisode.season}:${nextEpisode.episode}`
+    : '';
+
+  // Reset dismissed/trigger tracking when moving to a new episode target
+  useEffect(() => {
+    setNextEpisodeDismissed(false);
+    setNextEpisodeElapsedMs(0);
+    nextEpisodeTriggeredRef.current = null;
+  }, [nextEpisodeKey]);
+
+  // Background FFprobe chapter inspection for embedded credits/outro markers
+  useEffect(() => {
+    if (!hasNextEpisodeTarget || !metadataReadyForInspect || hasError) {
+      return;
+    }
+
+    let rawProbeTarget = '';
+    if (creditsProbeUrl && /^https?:\/\//i.test(creditsProbeUrl)) {
+      rawProbeTarget = creditsProbeUrl;
+    } else if (src.startsWith('/api/stremio/stream-proxy?')) {
+      try {
+        const parsed = new URL(src, window.location.origin);
+        const inner = parsed.searchParams.get('url');
+        if (inner && /^https?:\/\//i.test(inner)) {
+          rawProbeTarget = inner;
+        }
+      } catch {
+        // Ignore URL parse error
+      }
+    } else if (/^https?:\/\//i.test(src) && !isHlsSource) {
+      rawProbeTarget = src;
+    }
+
+    if (!rawProbeTarget) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (controller.signal.aborted) return;
+      fetch(
+        `/api/stremio/credits-markers?url=${encodeURIComponent(rawProbeTarget)}`,
+        { signal: controller.signal }
+      )
+        .then((res) => (res.ok ? res.json() : null))
+        .then(
+          (
+            data: { creditsStartSec?: number | null; durationSec?: number | null } | null
+          ) => {
+            if (controller.signal.aborted || !data) return;
+            if (
+              typeof data.creditsStartSec === 'number' &&
+              Number.isFinite(data.creditsStartSec) &&
+              data.creditsStartSec > 0
+            ) {
+              setChapterCreditsStartSec(data.creditsStartSec);
+            }
+          }
+        )
+        .catch(() => {
+          // Graceful fallback to live visual + duration threshold detection
+        });
+    }, 850);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    hasNextEpisodeTarget,
+    metadataReadyForInspect,
+    hasError,
+    creditsProbeUrl,
+    src,
+    isHlsSource,
+  ]);
+
+  // Real-time visual end-credits scene detection in the tail candidate window
+  useEffect(() => {
+    if (
+      !hasNextEpisodeTarget ||
+      hasError ||
+      !isPlaying ||
+      nextEpisodeDismissed ||
+      chapterCreditsStartSec !== null ||
+      duration <= 0
+    ) {
+      return;
+    }
+
+    const sampleCurrentFrame = () => {
+      const videoEl = videoRef.current;
+      const canvasEl = canvasRef.current;
+      const curTime = useMediabunnyCanvas
+        ? mediabunnyEngineRef.current?.getCurrentTime() ?? currentTimeRef.current
+        : videoEl?.currentTime ?? currentTimeRef.current;
+      const curDur = useMediabunnyCanvas
+        ? mediabunnyEngineRef.current?.getDuration() ?? duration
+        : Number.isFinite(videoEl?.duration) && (videoEl?.duration ?? 0) > 0
+          ? (videoEl?.duration as number)
+          : duration;
+
+      if (curDur <= 0) return;
+
+      if (!isInCreditsDetectionWindow(curTime, curDur)) {
+        visualCreditsHitsRef.current = 0;
+        prevCreditsRowActivityRef.current = null;
+        setVisualCreditsAtSec((prev) =>
+          prev !== null && curTime < prev - 5 ? null : prev
+        );
+        return;
+      }
+
+      if (visualCreditsAtSec !== null) {
+        if (curTime < visualCreditsAtSec - 5) {
+          visualCreditsHitsRef.current = 0;
+          setVisualCreditsAtSec(null);
+        }
+        return;
+      }
+
+      if (visualScanBlockedRef.current) return;
+
+      const sourceEl: HTMLVideoElement | HTMLCanvasElement | null =
+        useMediabunnyCanvas ? canvasEl : videoEl;
+      if (!sourceEl) return;
+
+      if (
+        !useMediabunnyCanvas &&
+        videoEl &&
+        (videoEl.readyState < 2 || videoEl.videoWidth === 0)
+      ) {
+        return;
+      }
+
+      try {
+        if (!visualScanCanvasRef.current) {
+          const c = document.createElement('canvas');
+          c.width = 48;
+          c.height = 27;
+          visualScanCanvasRef.current = c;
+        }
+        const offCanvas = visualScanCanvasRef.current;
+        const ctx = offCanvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+
+        ctx.drawImage(sourceEl, 0, 0, 48, 27);
+        const imgData = ctx.getImageData(0, 0, 48, 27);
+        const luma = rgbaToLuma(imgData.data);
+        const analysis = analyzeCreditsFrame(
+          luma,
+          48,
+          27,
+          prevCreditsRowActivityRef.current
+        );
+        prevCreditsRowActivityRef.current = analysis.rowActivity;
+
+        if (analysis.isCreditsLike) {
+          visualCreditsHitsRef.current += 1;
+          if (visualCreditsHitsRef.current >= 2) {
+            setVisualCreditsAtSec(Math.max(0.5, Number((curTime - 0.9).toFixed(2))));
+          }
+        } else {
+          visualCreditsHitsRef.current = Math.max(
+            0,
+            visualCreditsHitsRef.current - 1
+          );
+        }
+      } catch {
+        // External stream without CORS headers cannot be read via getImageData;
+        // stop sampling quietly so console stays clean and fall back cleanly.
+        visualScanBlockedRef.current = true;
+      }
+    };
+
+    const initialTimer = window.setTimeout(sampleCurrentFrame, 250);
+    const intervalId = window.setInterval(sampleCurrentFrame, 850);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [
+    hasNextEpisodeTarget,
+    hasError,
+    isPlaying,
+    nextEpisodeDismissed,
+    chapterCreditsStartSec,
+    duration,
+    useMediabunnyCanvas,
+    visualCreditsAtSec,
+  ]);
+
+  const activeCreditsDetectedAtSec = chapterCreditsStartSec ?? visualCreditsAtSec;
+  const creditsTriggerSource: 'ended' | 'chapter' | 'visual' | 'timer' = hasEnded
+    ? 'ended'
+    : chapterCreditsStartSec !== null &&
+        chapterCreditsStartSec > 0 &&
+        currentTime >= chapterCreditsStartSec
+      ? 'chapter'
+      : visualCreditsAtSec !== null &&
+          visualCreditsAtSec > 0 &&
+          currentTime >= visualCreditsAtSec
+        ? 'visual'
+        : 'timer';
+
   const showNextEpisodeButton =
     !hasError &&
     shouldShowNextEpisodePrompt({
@@ -1504,23 +1734,63 @@ export function StremioStreamPlayer({
       duration,
       hasEnded,
       dismissed: nextEpisodeDismissed,
+      detectedCreditsAtSec: activeCreditsDetectedAtSec,
     });
   const liquidFillState = computeLiquidFillState(
     nextEpisodeElapsedMs,
     NEXT_EPISODE_COUNTDOWN_MS
   );
 
+  const triggerNextEpisodeOnce = useCallback(() => {
+    const target = nextEpisodeRef.current;
+    if (!target) return;
+    const key = `${target.season}:${target.episode}`;
+    const now = Date.now();
+    if (
+      nextEpisodeTriggeredRef.current &&
+      nextEpisodeTriggeredRef.current.key === key &&
+      now - nextEpisodeTriggeredRef.current.at < 1500
+    ) {
+      return;
+    }
+    nextEpisodeTriggeredRef.current = { key, at: now };
+    onNextEpisodeRef.current?.();
+  }, []);
+
   // Reset liquid progress if the user rewinds out of the credits window
   useEffect(() => {
     if (!showNextEpisodeButton && !nextEpisodeDismissed) {
       setNextEpisodeElapsedMs(0);
-      nextEpisodeTriggeredRef.current = false;
+      nextEpisodeTriggeredRef.current = null;
     }
   }, [showNextEpisodeButton, nextEpisodeDismissed]);
 
-  // Smoothly fill the white liquid across the Next Episode button and auto-advance at 100%
+  // Trigger autoplay transition once white liquid reaches 100% (outside state updater)
   useEffect(() => {
-    if (!showNextEpisodeButton || !autoplayNextEpisode || !hasNextEpisodeTarget) {
+    if (
+      showNextEpisodeButton &&
+      autoplayNextEpisode &&
+      hasNextEpisodeTarget &&
+      liquidFillState.complete
+    ) {
+      triggerNextEpisodeOnce();
+    }
+  }, [
+    showNextEpisodeButton,
+    autoplayNextEpisode,
+    hasNextEpisodeTarget,
+    liquidFillState.complete,
+    triggerNextEpisodeOnce,
+  ]);
+
+  // Smoothly fill the white liquid across the Next Episode button
+  useEffect(() => {
+    if (
+      !showNextEpisodeButton ||
+      !autoplayNextEpisode ||
+      !hasNextEpisodeTarget ||
+      liquidFillState.complete
+    ) {
       return;
     }
     if (activePanel !== null || isScrubbing || (!isPlaying && !hasEnded)) {
@@ -1533,17 +1803,13 @@ export function StremioStreamPlayer({
     const tick = (now: number) => {
       const delta = Math.max(0, Math.min(250, now - lastTick));
       lastTick = now;
+      let filled = false;
       setNextEpisodeElapsedMs((prev) => {
         const next = Math.min(NEXT_EPISODE_COUNTDOWN_MS, prev + delta);
-        if (next >= NEXT_EPISODE_COUNTDOWN_MS && !nextEpisodeTriggeredRef.current) {
-          nextEpisodeTriggeredRef.current = true;
-          queueMicrotask(() => {
-            onNextEpisodeRef.current?.();
-          });
-        }
+        filled = next >= NEXT_EPISODE_COUNTDOWN_MS;
         return next;
       });
-      if (!nextEpisodeTriggeredRef.current) {
+      if (!filled) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -1554,6 +1820,7 @@ export function StremioStreamPlayer({
     showNextEpisodeButton,
     autoplayNextEpisode,
     hasNextEpisodeTarget,
+    liquidFillState.complete,
     activePanel,
     isScrubbing,
     isPlaying,
@@ -1562,16 +1829,16 @@ export function StremioStreamPlayer({
 
   const handleManualNextEpisode = useCallback(
     (e: ReactMouseEvent<HTMLButtonElement>) => {
+      e.preventDefault();
       e.stopPropagation();
-      if (nextEpisodeTriggeredRef.current) return;
-      nextEpisodeTriggeredRef.current = true;
-      onNextEpisodeRef.current?.();
+      triggerNextEpisodeOnce();
     },
-    []
+    [triggerNextEpisodeOnce]
   );
 
   const handleDismissNextEpisode = useCallback(
     (e: ReactMouseEvent<HTMLButtonElement>) => {
+      e.preventDefault();
       e.stopPropagation();
       setNextEpisodeDismissed(true);
       if (hasEnded) {
@@ -1899,7 +2166,11 @@ export function StremioStreamPlayer({
           </button>
         </div>
       ) : !isPlaying ? (
-        <div className="pointer-events-none absolute inset-0 z-10 flex -translate-y-5 items-center justify-center gap-4 sm:translate-y-0 sm:gap-6">
+        <div
+          className={`pointer-events-none absolute inset-0 z-10 -translate-y-5 items-center justify-center gap-4 sm:translate-y-0 sm:gap-6 ${
+            showNextEpisodeButton ? 'hidden sm:flex' : 'flex'
+          }`}
+        >
           <button
             type="button"
             onClick={(e) => {
@@ -2369,24 +2640,30 @@ export function StremioStreamPlayer({
       {showNextEpisodeButton && nextEpisode && (
         <div
           data-testid="next-episode-overlay"
+          data-credits-source={creditsTriggerSource}
           onClick={(e) => e.stopPropagation()}
-          className={`absolute right-3 z-30 flex flex-col items-end gap-1.5 transition-all duration-300 sm:right-6 ${
+          onTouchStart={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          className={`pointer-events-auto absolute right-3 z-40 flex flex-col items-end gap-1 transition-all duration-200 sm:right-6 sm:gap-1.5 ${
             controlsVisible || !isPlaying || activePanel !== null
-              ? 'bottom-[82px] sm:bottom-[96px]'
+              ? 'bottom-[78px] sm:bottom-[108px]'
               : 'bottom-4 sm:bottom-7'
           }`}
         >
-          <p className="max-w-[270px] truncate text-right text-[11px] font-medium text-white/85 drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] sm:text-xs">
+          <p className="max-w-[240px] truncate text-right text-[10px] font-medium leading-none text-white/85 drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] sm:max-w-[290px] sm:text-xs sm:leading-normal">
             A seguir · T{nextEpisode.season} E{nextEpisode.episode}
             {nextEpisode.episodeName ? ` — ${nextEpisode.episodeName}` : ''}
           </p>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               data-testid="dismiss-next-episode-button"
+              onTouchStart={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={handleDismissNextEpisode}
-              className="inline-flex h-10 items-center justify-center rounded-lg border border-white/25 bg-black/70 px-3 text-xs font-medium text-white/90 shadow-[0_10px_28px_rgba(0,0,0,0.55)] backdrop-blur-md transition-colors hover:bg-black/88 hover:text-white sm:h-11 sm:px-3.5"
+              className="inline-flex h-8 cursor-pointer touch-manipulation select-none items-center justify-center rounded-lg border border-white/25 bg-black/70 px-2.5 text-[11px] font-medium text-white/90 shadow-[0_10px_28px_rgba(0,0,0,0.55)] backdrop-blur-md transition-colors hover:bg-black/88 hover:text-white sm:h-11 sm:px-3.5 sm:text-xs"
             >
               Assistir créditos
             </button>
@@ -2396,12 +2673,14 @@ export function StremioStreamPlayer({
               data-testid="next-episode-liquid-button"
               data-fill-percent={Math.round(liquidFillState.percent)}
               aria-label={`Próximo episódio: Temporada ${nextEpisode.season} Episódio ${nextEpisode.episode}`}
+              onTouchStart={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={handleManualNextEpisode}
-              className="relative inline-flex h-10 items-center justify-center overflow-hidden rounded-lg border border-white/35 bg-[#16181f]/85 px-4 text-xs font-semibold text-white shadow-[0_14px_34px_rgba(0,0,0,0.68)] backdrop-blur-md transition-transform hover:scale-[1.03] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-white sm:h-11 sm:px-5 sm:text-sm"
+              className="relative inline-flex h-8 cursor-pointer touch-manipulation select-none items-center justify-center overflow-hidden rounded-lg border border-white/35 bg-[#16181f]/85 px-3 text-[11px] font-semibold text-white shadow-[0_14px_34px_rgba(0,0,0,0.68)] backdrop-blur-md transition-transform hover:scale-[1.03] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-white sm:h-11 sm:px-5 sm:text-sm"
             >
               {/* Unfilled dark layer text */}
-              <span className="relative z-10 inline-flex items-center gap-2 whitespace-nowrap">
-                <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+              <span className="pointer-events-none relative z-10 inline-flex items-center gap-1.5 whitespace-nowrap sm:gap-2">
+                <Play className="h-3.5 w-3.5 fill-current sm:h-4 sm:w-4" aria-hidden="true" />
                 <span>Próximo episódio</span>
               </span>
 
@@ -2432,10 +2711,10 @@ export function StremioStreamPlayer({
                     style={{
                       clipPath: `inset(0 ${Math.max(0, 100 - liquidFillState.percent)}% 0 0)`,
                     }}
-                    className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-4 text-[#0b0d12] sm:px-5"
+                    className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-3 text-[#0b0d12] sm:px-5"
                   >
-                    <span className="inline-flex items-center gap-2 whitespace-nowrap text-[#0b0d12]">
-                      <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[#0b0d12] sm:gap-2">
+                      <Play className="h-3.5 w-3.5 fill-current sm:h-4 sm:w-4" aria-hidden="true" />
                       <span>Próximo episódio</span>
                     </span>
                   </span>
@@ -2448,14 +2727,21 @@ export function StremioStreamPlayer({
 
       {/* Bottom Apple Liquid Glass Control Dock */}
       <div
-        onClick={(e) => e.stopPropagation()}
-        className={`absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/88 via-black/45 to-transparent px-1.5 pt-5 pb-1.5 transition-all duration-200 sm:px-4 sm:pt-10 sm:pb-3.5 ${
+        className={`pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/88 via-black/45 to-transparent px-1.5 pt-5 pb-1.5 transition-all duration-200 sm:px-4 sm:pt-10 sm:pb-3.5 ${
           controlsVisible || !isPlaying || activePanel !== null
             ? 'translate-y-0 opacity-100'
-            : 'pointer-events-none translate-y-2 opacity-0'
+            : 'translate-y-2 opacity-0'
         }`}
       >
-        <div className="rounded-2xl border border-white/15 bg-[#12141a]/70 px-1.5 py-1.5 shadow-[0_14px_34px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-2xl sm:px-3.5 sm:py-2.5">
+        <div
+          onClick={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className={`rounded-2xl border border-white/15 bg-[#12141a]/70 px-1.5 py-1.5 shadow-[0_14px_34px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-2xl sm:px-3.5 sm:py-2.5 ${
+            controlsVisible || !isPlaying || activePanel !== null
+              ? 'pointer-events-auto'
+              : 'pointer-events-none'
+          }`}
+        >
           {/* Interactive Progress Timeline */}
           <div className="relative mb-1 flex items-center gap-2.5 sm:mb-2">
             {hoverSeek && duration > 0 && (

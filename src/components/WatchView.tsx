@@ -1109,6 +1109,7 @@ export function WatchView({
                     key={playerStreamIdentity}
                     streamIdentityKey={playerStreamIdentity}
                     src={effectiveStremioUrl}
+                    creditsProbeUrl={selectedStreamPlayableUrl ?? undefined}
                     isHls={isUsingSoloCompatHls ? true : selectedStream.isHls}
                     poster={highResBackdrop}
                     title={

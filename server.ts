@@ -59,6 +59,10 @@ import {
   type CategoryShelfData,
 } from './src/data/catalogCategories';
 import {
+  findCreditsChapterStartSec,
+  type FFprobeChapterInput,
+} from './src/utils/creditsDetector';
+import {
   getPlatformBySlug,
   splitSeedIntoPlatformSections,
 } from './src/utils/platforms';
@@ -2368,6 +2372,10 @@ async function startServer() {
     string,
     { durationSec: number | null; expiresAt: number }
   >();
+  const stremioCreditsProbeCache = new Map<
+    string,
+    { creditsStartSec: number | null; durationSec: number | null; expiresAt: number }
+  >();
 
   async function resolveFinalStreamUrlQuick(
     rawUrl: string,
@@ -2457,6 +2465,84 @@ async function startServer() {
       return null;
     }
   }
+
+  async function probeRemoteCreditsMarkers(rawUrl: string): Promise<{
+    creditsStartSec: number | null;
+    durationSec: number | null;
+  }> {
+    const cached = stremioCreditsProbeCache.get(rawUrl);
+    if (cached && Date.now() < cached.expiresAt) {
+      return {
+        creditsStartSec: cached.creditsStartSec,
+        durationSec: cached.durationSec,
+      };
+    }
+    try {
+      const resolvedUrl = (await resolveFinalStreamUrlQuick(rawUrl)) || rawUrl;
+      const safeUrl = await assertPublicHttpUrl(resolvedUrl);
+      const parsedResult = await new Promise<{
+        creditsStartSec: number | null;
+        durationSec: number | null;
+      }>((resolve) => {
+        execFile(
+          'ffprobe',
+          [
+            '-v',
+            'error',
+            '-show_chapters',
+            '-show_entries',
+            'format=duration',
+            '-of',
+            'json',
+            safeUrl.toString(),
+          ],
+          { timeout: 3500, maxBuffer: 512 * 1024 },
+          (err, stdout) => {
+            if (err || !stdout) {
+              resolve({ creditsStartSec: null, durationSec: null });
+              return;
+            }
+            try {
+              const json = JSON.parse(stdout) as {
+                chapters?: FFprobeChapterInput[];
+                format?: { duration?: string | number };
+              };
+              const durRaw = Number(json.format?.duration ?? NaN);
+              const durationSec =
+                Number.isFinite(durRaw) && durRaw > 0 ? durRaw : null;
+              const creditsStartSec = durationSec
+                ? findCreditsChapterStartSec(json.chapters ?? [], durationSec)
+                : null;
+              resolve({ creditsStartSec, durationSec });
+            } catch {
+              resolve({ creditsStartSec: null, durationSec: null });
+            }
+          }
+        );
+      });
+
+      if (stremioCreditsProbeCache.size >= 160) {
+        const firstKey = stremioCreditsProbeCache.keys().next().value;
+        if (firstKey) stremioCreditsProbeCache.delete(firstKey);
+      }
+      stremioCreditsProbeCache.set(rawUrl, {
+        ...parsedResult,
+        expiresAt: Date.now() + 30 * 60 * 1000,
+      });
+      return parsedResult;
+    } catch {
+      return { creditsStartSec: null, durationSec: null };
+    }
+  }
+
+  app.get('/api/stremio/credits-markers', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
+      return res.json({ creditsStartSec: null, durationSec: null });
+    }
+    const markers = await probeRemoteCreditsMarkers(rawUrl);
+    return res.json(markers);
+  });
 
   const torrentStreamManager = new TorrentStreamManager();
   const compatHlsManager = new CompatHlsManager();

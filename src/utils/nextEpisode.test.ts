@@ -77,10 +77,13 @@ test('resolveNextEpisodeTarget advances within season and across seasons, return
   assert.equal(seriesFinale, null);
 });
 
-test('shouldShowNextEpisodePrompt appears only during credits or after episode ends', () => {
+test('shouldShowNextEpisodePrompt triggers immediately on detected credits or fallback tail threshold', () => {
   const epDuration = 2700; // 45 min
   const threshold = getCreditsThresholdSeconds(epDuration);
-  assert.equal(threshold, 75);
+  assert.equal(threshold, 176); // ~2m56s realistic drama fallback
+
+  // Sitcom / anime (22 min = 1320s) -> 99s (~1m39s)
+  assert.equal(getCreditsThresholdSeconds(1320), 99);
 
   assert.equal(
     shouldShowNextEpisodePrompt({
@@ -93,10 +96,36 @@ test('shouldShowNextEpisodePrompt appears only during credits or after episode e
     false
   );
 
+  // Detected credits scene (chapter or visual detector) at 2450s (250s left) fires immediately
   assert.equal(
     shouldShowNextEpisodePrompt({
       hasNextEpisode: true,
-      currentTime: 2630, // 70s remaining -> inside 75s credits window
+      currentTime: 2452,
+      duration: epDuration,
+      hasEnded: false,
+      dismissed: false,
+      detectedCreditsAtSec: 2450,
+    }),
+    true
+  );
+
+  // Rewinding before detected credits hides prompt again
+  assert.equal(
+    shouldShowNextEpisodePrompt({
+      hasNextEpisode: true,
+      currentTime: 2300,
+      duration: epDuration,
+      hasEnded: false,
+      dismissed: false,
+      detectedCreditsAtSec: 2450,
+    }),
+    false
+  );
+
+  assert.equal(
+    shouldShowNextEpisodePrompt({
+      hasNextEpisode: true,
+      currentTime: 2530, // 170s remaining -> inside 176s fallback window
       duration: epDuration,
       hasEnded: false,
       dismissed: false,
