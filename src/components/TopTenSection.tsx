@@ -9,6 +9,7 @@ import {
   EdgeFadeHorizontalRail,
   type EdgeFadeHorizontalRailHandle,
 } from './EdgeFadeHorizontalRail';
+import { PROTECTED_CONTAINER_PROPS } from '../utils/imageProtection';
 import { CardSnowCap } from './CardSnowCap';
 import { MediaPoster } from './MediaPoster';
 
@@ -110,7 +111,7 @@ export function TopTenSection({ isKids = false, onSelect }: TopTenSectionProps) 
               type="button"
               onClick={() => railRef.current?.scrollByOffset(-1)}
               aria-label="Rolar Top 10 para a esquerda"
-              className="glass-panel inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] transition-colors hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
+              className="apple-glass-interactive glass-panel inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -118,7 +119,7 @@ export function TopTenSection({ isKids = false, onSelect }: TopTenSectionProps) 
               type="button"
               onClick={() => railRef.current?.scrollByOffset(1)}
               aria-label="Rolar Top 10 para a direita"
-              className="glass-panel inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] transition-colors hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
+              className="apple-glass-interactive glass-panel inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
             >
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -181,10 +182,11 @@ export function TopTenSection({ isKids = false, onSelect }: TopTenSectionProps) 
                 </span>
 
                 <button
+                  {...PROTECTED_CONTAINER_PROPS}
                   type="button"
                   onClick={() => onSelect(item)}
                   aria-label={`#${rank} no Top 10: Assistir ${item.title}`}
-                  className="relative z-20 block aspect-[2/3] w-full overflow-hidden rounded-[2px] bg-[#18191d] ring-1 ring-black/[0.08] transition-all duration-200 ease-out hover:-translate-y-0.5 hover:ring-black/25 focus-visible:outline-2 focus-visible:outline-[#007aff] dark:ring-white/[0.12] dark:hover:ring-white/30"
+                  className="apple-glass-card relative z-20 block aspect-[2/3] w-full overflow-hidden rounded-[2px] bg-[#18191d] ring-1 ring-black/[0.08] hover:ring-black/25 focus-visible:outline-2 focus-visible:outline-[#007aff] dark:ring-white/[0.12] dark:hover:ring-white/30"
                 >
                   <MediaPoster
                     item={item}

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   OWNER_EMAIL,
+  PLAN_LABEL_MAX_LENGTH,
   PROFILE_NAME_MAX_LENGTH,
   getScopedStorageKey,
   hashProfilePin,
@@ -10,8 +11,10 @@ import {
   isValidEmailAddress,
   isValidProfilePin,
   isValidTmdbAvatarUrl,
+  isVipAccount,
   normalizeEmail,
   resolveProfileSettings,
+  sanitizePlanLabel,
   sanitizeProfileName,
   verifyProfilePin,
 } from './accessControl';
@@ -126,3 +129,16 @@ test('getScopedStorageKey isolates watchlist and progress per user and profile',
     'reflix:u:uid123:addons'
   );
 });
+
+test('sanitizePlanLabel and isVipAccount enforce blueprint limits and VIP inheritance', () => {
+  assert.equal(sanitizePlanLabel('  VIP   Mensal  '), 'VIP Mensal');
+  assert.equal(
+    sanitizePlanLabel('X'.repeat(120)).length,
+    PLAN_LABEL_MAX_LENGTH
+  );
+
+  assert.equal(isVipAccount({ isOwner: true, vipRecordActive: false }), true);
+  assert.equal(isVipAccount({ isOwner: false, vipRecordActive: true }), true);
+  assert.equal(isVipAccount({ isOwner: false, vipRecordActive: false }), false);
+});
+

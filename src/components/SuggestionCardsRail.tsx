@@ -2,6 +2,10 @@ import { useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Info, Play } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { MediaItem } from '../types/media';
+import {
+  PROTECTED_CONTAINER_PROPS,
+  PROTECTED_IMAGE_PROPS,
+} from '../utils/imageProtection';
 import { getMediaKey } from '../utils/media';
 import {
   buildTitleLogoCacheKey,
@@ -67,7 +71,7 @@ export function SuggestionCardsRail({
               type="button"
               onClick={() => railRef.current?.scrollByOffset(-1)}
               aria-label={`${t.previousLabel} · ${title}`}
-              className="glass-panel inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] transition-colors hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
+              className="glass-panel apple-glass-interactive inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -75,7 +79,7 @@ export function SuggestionCardsRail({
               type="button"
               onClick={() => railRef.current?.scrollByOffset(1)}
               aria-label={`${t.nextLabel} · ${title}`}
-              className="glass-panel inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] transition-colors hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
+              className="glass-panel apple-glass-interactive inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
             >
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -105,7 +109,8 @@ export function SuggestionCardsRail({
             <article
               key={`suggest-${id}-${key}`}
               data-testid={`suggestion-card-${key}`}
-              className="group relative aspect-[16/10.6] w-[344px] shrink-0 snap-start overflow-hidden rounded-[3px] bg-[#1a1b20] ring-1 ring-black/[0.08] transition-all duration-200 hover:-translate-y-0.5 hover:ring-black/25 dark:ring-white/[0.12] dark:hover:ring-white/30 sm:aspect-[16/10] sm:w-[496px] lg:w-[548px]"
+              {...PROTECTED_CONTAINER_PROPS}
+              className="apple-glass-card group relative aspect-[16/10.6] w-[344px] shrink-0 snap-start overflow-hidden rounded-[3px] bg-[#1a1b20] ring-1 ring-black/[0.08] hover:ring-black/25 dark:ring-white/[0.12] dark:hover:ring-white/30 sm:aspect-[16/10] sm:w-[496px] lg:w-[548px]"
             >
               {hasArtwork && !isArtworkLoaded && (
                 <div
@@ -125,7 +130,7 @@ export function SuggestionCardsRail({
                   src={artwork!}
                   alt={item.title}
                   loading="lazy"
-                  draggable={false}
+                  {...PROTECTED_IMAGE_PROPS}
                   referrerPolicy="no-referrer"
                   onLoad={() =>
                     setLoadedImages((prev) =>
@@ -199,7 +204,7 @@ export function SuggestionCardsRail({
                   <button
                     type="button"
                     onClick={() => onPlay(item)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/92 px-4 text-xs font-semibold text-[#111317] backdrop-blur-md transition-all hover:bg-white active:scale-[0.98] sm:h-10 sm:px-5 sm:text-sm whitespace-nowrap shrink-0"
+                    className="apple-glass-interactive inline-flex h-9 items-center gap-1.5 rounded-full bg-white/92 px-4 text-xs font-semibold text-[#111317] backdrop-blur-md hover:bg-white sm:h-10 sm:px-5 sm:text-sm whitespace-nowrap shrink-0"
                   >
                     <Play className="h-3.5 w-3.5 fill-current sm:h-4 sm:w-4" aria-hidden="true" />
                     <span>{t.playButton}</span>
@@ -208,7 +213,7 @@ export function SuggestionCardsRail({
                   <button
                     type="button"
                     onClick={() => onMoreInfo(item)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/15 bg-[#2a2c32]/78 px-4 text-xs font-semibold text-white backdrop-blur-md transition-all hover:bg-[#3a3d45]/90 active:scale-[0.98] sm:h-10 sm:px-5 sm:text-sm whitespace-nowrap shrink-0"
+                    className="apple-glass-interactive inline-flex h-9 items-center gap-1.5 rounded-full border border-white/15 bg-[#2a2c32]/78 px-4 text-xs font-semibold text-white backdrop-blur-md hover:bg-[#3a3d45]/90 sm:h-10 sm:px-5 sm:text-sm whitespace-nowrap shrink-0"
                   >
                     <Info className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
                     <span>{t.moreInfoButton}</span>

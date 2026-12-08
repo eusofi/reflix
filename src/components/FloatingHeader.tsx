@@ -132,14 +132,14 @@ export function FloatingHeader({
   return (
     <header
       ref={headerRef}
-      className={`sticky-header-backdrop sticky top-0 z-40 mx-auto w-full max-w-[1440px] px-3.5 pt-3 pb-1.5 transition-colors duration-200 sm:px-6 lg:px-8 ${
+      className={`sticky-header-backdrop sticky top-0 z-40 mx-auto w-full max-w-[1440px] px-3.5 pt-3 pb-1.5 sm:px-6 lg:px-8 ${
         isScrolled ? 'is-scrolled' : ''
       }`}
     >
       <motion.div
         initial={{ opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+        transition={{ type: 'spring', stiffness: 360, damping: 30 }}
         className={`glass-floating-header relative flex h-14 items-center justify-between gap-3 rounded-2xl px-3 sm:gap-5 sm:px-4 ${
           isScrolled ? 'is-scrolled' : ''
         }`}
@@ -156,7 +156,7 @@ export function FloatingHeader({
           onContextMenu={(e) => e.preventDefault()}
           onDragStart={(e) => e.preventDefault()}
           style={{ WebkitTouchCallout: 'none', userSelect: 'none' }}
-          className="group/logo flex select-none items-center gap-2 rounded-xl py-1 pr-1.5 text-left transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#007aff] whitespace-nowrap shrink-0"
+          className="apple-glass-interactive group/logo flex select-none items-center gap-2 rounded-xl py-1 pr-1.5 text-left hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#007aff] whitespace-nowrap shrink-0"
         >
           <ProtectedBrandLogo
             interactiveParent
@@ -217,7 +217,7 @@ export function FloatingHeader({
             aria-expanded={searchOpen}
             aria-controls="header-search-panel"
             aria-label={searchOpen ? t.closeSearch : t.searchPlaceholder}
-            className={`relative inline-flex h-8 w-8 items-center justify-center rounded-xl border backdrop-blur-md transition-colors focus-visible:outline-2 focus-visible:outline-[#007aff] shrink-0 ${
+            className={`apple-glass-interactive relative inline-flex h-8 w-8 items-center justify-center rounded-xl border backdrop-blur-md focus-visible:outline-2 focus-visible:outline-[#007aff] shrink-0 ${
               searchOpen
                 ? 'border-[#007aff]/40 bg-[#007aff]/15 text-[#0066cc] dark:border-[#0a84ff]/45 dark:bg-[#0a84ff]/20 dark:text-[#70b5ff]'
                 : 'border-black/[0.07] bg-white/55 text-[#1d1d1f] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:bg-white/85 dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#f5f5f7] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] dark:hover:bg-white/[0.14]'
@@ -252,9 +252,9 @@ export function FloatingHeader({
                 ? `Perfil: ${activeProfile.name}`
                 : 'Perfil e configurações'
             }
-            className={`relative inline-flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border shadow-sm transition-all focus-visible:outline-2 focus-visible:outline-[#007aff] shrink-0 ${
+            className={`apple-glass-interactive relative inline-flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border shadow-sm focus-visible:outline-2 focus-visible:outline-[#007aff] shrink-0 ${
               activeProfile
-                ? 'border-black/15 hover:scale-105 dark:border-white/25'
+                ? 'border-black/15 dark:border-white/25'
                 : profileMenuOpen
                   ? 'border-[#007aff]/45 bg-[#007aff]/15 text-[#0066cc] dark:border-[#0a84ff]/45 dark:bg-[#0a84ff]/20 dark:text-[#70b5ff]'
                   : 'border-black/[0.07] bg-white/55 text-[#1d1d1f] backdrop-blur-md hover:bg-white/85 dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#f5f5f7] dark:hover:bg-white/[0.14]'
@@ -280,7 +280,7 @@ export function FloatingHeader({
             }}
             aria-expanded={mobileMenuOpen}
             aria-label={mobileMenuOpen ? 'Fechar menu' : 'Abrir menu'}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-black/[0.07] bg-white/55 text-[#1d1d1f] backdrop-blur-md transition-colors hover:bg-white/85 focus-visible:outline-2 focus-visible:outline-[#007aff] dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#f5f5f7] dark:hover:bg-white/[0.14] shrink-0 lg:hidden"
+            className="apple-glass-interactive inline-flex h-8 w-8 items-center justify-center rounded-xl border border-black/[0.07] bg-white/55 text-[#1d1d1f] backdrop-blur-md hover:bg-white/85 focus-visible:outline-2 focus-visible:outline-[#007aff] dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#f5f5f7] dark:hover:bg-white/[0.14] shrink-0 lg:hidden"
           >
             {mobileMenuOpen ? (
               <X className="h-4 w-4" />
@@ -296,10 +296,10 @@ export function FloatingHeader({
         {profileMenuOpen && (
           <motion.div
             id="header-profile-panel"
-            initial={{ opacity: 0, y: -8, scale: 0.98 }}
+            initial={{ opacity: 0, y: -8, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.98 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, y: -6, scale: 0.97 }}
+            transition={{ type: 'spring', stiffness: 380, damping: 30 }}
             className="glass-floating-header absolute right-3.5 top-full z-50 mt-2 w-[min(18rem,calc(100vw-1.75rem))] rounded-2xl p-2.5 sm:right-6 lg:right-8"
           >
             {activeProfile && (
@@ -441,10 +441,10 @@ export function FloatingHeader({
           <motion.div
             id="header-search-panel"
             role="search"
-            initial={{ opacity: 0, y: -8, scale: 0.98 }}
+            initial={{ opacity: 0, y: -8, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.98 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, y: -6, scale: 0.97 }}
+            transition={{ type: 'spring', stiffness: 380, damping: 30 }}
             className="glass-floating-header absolute inset-x-3.5 top-full z-50 mt-2 flex items-center gap-2 rounded-2xl p-2 sm:inset-x-6 lg:left-auto lg:right-8 lg:w-[420px]"
           >
             <div className="relative flex-1">
@@ -469,7 +469,7 @@ export function FloatingHeader({
                     searchInputRef.current?.focus();
                   }}
                   aria-label={t.closeSearch}
-                  className="absolute right-2 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-md text-[#6e6e73] hover:bg-black/[0.07] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:bg-white/[0.1] dark:hover:text-[#f5f5f7]"
+                  className="apple-glass-interactive absolute right-2 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-md text-[#6e6e73] hover:bg-black/[0.07] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:bg-white/[0.1] dark:hover:text-[#f5f5f7]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -480,7 +480,7 @@ export function FloatingHeader({
               type="button"
               onClick={() => setSearchOpen(false)}
               aria-label={t.closeSearch}
-              className="inline-flex h-9 items-center rounded-xl border border-black/[0.07] bg-white/55 px-3 text-xs font-medium text-[#1d1d1f] transition-colors hover:bg-white/85 dark:border-white/[0.1] dark:bg-white/[0.07] dark:text-[#d1d1d6] dark:hover:bg-white/[0.12] whitespace-nowrap shrink-0"
+              className="apple-glass-interactive inline-flex h-9 items-center rounded-xl border border-black/[0.07] bg-white/55 px-3 text-xs font-medium text-[#1d1d1f] hover:bg-white/85 dark:border-white/[0.1] dark:bg-white/[0.07] dark:text-[#d1d1d6] dark:hover:bg-white/[0.12] whitespace-nowrap shrink-0"
             >
               {t.closeSearch}
             </button>
@@ -492,10 +492,10 @@ export function FloatingHeader({
       <AnimatePresence>
         {mobileMenuOpen && (
           <motion.nav
-            initial={{ opacity: 0, y: -8, scale: 0.98 }}
+            initial={{ opacity: 0, y: -8, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.98 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, y: -6, scale: 0.97 }}
+            transition={{ type: 'spring', stiffness: 380, damping: 30 }}
             aria-label="Navegação móvel"
             className="glass-floating-header absolute inset-x-3.5 top-full z-50 mt-2 flex flex-col gap-1 rounded-2xl p-2 sm:inset-x-6 lg:hidden"
           >

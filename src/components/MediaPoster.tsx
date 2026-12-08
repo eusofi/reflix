@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MediaItem } from '../types/media';
+import {
+  PROTECTED_CONTAINER_PROPS,
+  PROTECTED_IMAGE_PROPS,
+  PROTECTED_MEDIA_STYLE,
+  preventImageSaveEvent,
+} from '../utils/imageProtection';
 
 interface MediaPosterProps {
   item: MediaItem;
@@ -24,7 +30,10 @@ export function MediaPoster({ item, className = '' }: MediaPosterProps) {
   if (posterUrl && !imgError) {
     const isLoaded = loadedUrl === posterUrl;
     return (
-      <div className="relative h-full w-full overflow-hidden bg-[#dce2ee] dark:bg-[#161820]">
+      <div
+        {...PROTECTED_CONTAINER_PROPS}
+        className="relative h-full w-full select-none overflow-hidden bg-[#dce2ee] dark:bg-[#161820]"
+      >
         {!isLoaded && (
           <div
             aria-hidden="true"
@@ -38,9 +47,10 @@ export function MediaPoster({ item, className = '' }: MediaPosterProps) {
           alt={`Pôster de ${item.title}`}
           referrerPolicy="no-referrer"
           loading="lazy"
+          {...PROTECTED_IMAGE_PROPS}
           onLoad={() => setLoadedUrl(posterUrl)}
           onError={() => setImgError(true)}
-          className={`h-full w-full object-cover transition-opacity duration-300 ${
+          className={`pointer-events-none h-full w-full select-none object-cover transition-opacity duration-300 ${
             isLoaded ? 'opacity-100' : 'opacity-0'
           } ${className}`}
         />
@@ -54,8 +64,11 @@ export function MediaPoster({ item, className = '' }: MediaPosterProps) {
 
   return (
     <div
+      onContextMenu={preventImageSaveEvent}
+      onDragStart={preventImageSaveEvent}
       className={`relative flex h-full w-full flex-col justify-between overflow-hidden p-4 text-white select-none ${className}`}
       style={{
+        ...PROTECTED_MEDIA_STYLE,
         background: `linear-gradient(155deg, ${from} 0%, ${to} 100%)`,
       }}
       aria-label={`Pôster ilustrado de ${item.title}`}

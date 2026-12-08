@@ -7,7 +7,11 @@ import type {
 } from '../types/media';
 
 export const STREMIO_ADDONS_STORAGE_KEY = 'reflix:stremio-addons:v1';
+export const DISMISSED_ADDONS_STORAGE_KEY = 'reflix:dismissed-addons:v1';
 export const PREFERRED_SOURCE_STORAGE_KEY = 'reflix:preferred-source:v1';
+
+const LEGACY_OMEGATECH_MOVIEBOX_ADDON_ID = 'app.omegatech.moviebox4k';
+const LEGACY_OMEGATECH_YTS_ADDON_ID = 'app.omegatech.yts4k';
 
 export const DEFAULT_FENIXFLIX_MANIFEST_URL =
   'https://fenixflix.fenixhub.online/qualities=4k,1080p,720p,sd%7Caudio=dublado,legendado%7Ccatalogs=populares_movie,populares_series,recentes_movie,sazonal_movie,recentes_series,episodios_novos%7Cfallback=1/manifest.json';
@@ -47,6 +51,57 @@ export const DEFAULT_FENIXFLIX_ADDON: StremioAddon = {
   installedAt: 0,
 };
 
+export function loadDismissedAddonIds(): Set<string> {
+  if (typeof localStorage === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(DISMISSED_ADDONS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((id): id is string => typeof id === 'string'));
+  } catch {
+    return new Set();
+  }
+}
+
+export function markDefaultAddonDismissed(addonId: string): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const next = loadDismissedAddonIds();
+    next.add(addonId);
+    localStorage.setItem(DISMISSED_ADDONS_STORAGE_KEY, JSON.stringify(Array.from(next)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearDefaultAddonDismissed(addonId: string): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const next = loadDismissedAddonIds();
+    if (!next.delete(addonId)) return;
+    localStorage.setItem(DISMISSED_ADDONS_STORAGE_KEY, JSON.stringify(Array.from(next)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function isLegacyOmegatechAddon(item: {
+  id?: string;
+  baseUrl?: string;
+  manifestUrl?: string;
+}): boolean {
+  const id = String(item.id || '').trim();
+  const baseUrl = String(item.baseUrl || '');
+  const manifestUrl = String(item.manifestUrl || '');
+  return (
+    id === LEGACY_OMEGATECH_MOVIEBOX_ADDON_ID ||
+    id === LEGACY_OMEGATECH_YTS_ADDON_ID ||
+    /omegatech\.app/i.test(baseUrl) ||
+    /omegatech\.app/i.test(manifestUrl)
+  );
+}
+
 export function ensureDefaultMemberAddons(
   addons: readonly StremioAddon[]
 ): StremioAddon[] {
@@ -55,43 +110,60 @@ export function ensureDefaultMemberAddons(
       Boolean(item) &&
       typeof item === 'object' &&
       typeof item.id === 'string' &&
-      typeof item.baseUrl === 'string'
+      typeof item.baseUrl === 'string' &&
+      !isLegacyOmegatechAddon(item)
   );
-
-  const existingIndex = valid.findIndex(
-    (item) =>
-      item.id === DEFAULT_FENIXFLIX_ADDON.id ||
-      item.manifestUrl === DEFAULT_FENIXFLIX_MANIFEST_URL
-  );
-
-  if (existingIndex === -1) {
-    return [
-      {
-        ...DEFAULT_FENIXFLIX_ADDON,
-        installedAt: Date.now(),
-      },
-      ...valid,
-    ];
-  }
-
-  const existing = valid[existingIndex];
-  const mergedDefault: StremioAddon = {
-    ...DEFAULT_FENIXFLIX_ADDON,
-    ...existing,
-    logo: existing.logo ?? DEFAULT_FENIXFLIX_ADDON.logo,
-    idPrefixes:
-      Array.isArray(existing.idPrefixes) && existing.idPrefixes.length > 0
-        ? existing.idPrefixes
-        : DEFAULT_FENIXFLIX_ADDON.idPrefixes,
-    resources:
-      Array.isArray(existing.resources) && existing.resources.length > 0
-        ? existing.resources
-        : DEFAULT_FENIXFLIX_ADDON.resources,
-    enabled: typeof existing.enabled === 'boolean' ? existing.enabled : true,
-  };
 
   const next = [...valid];
-  next[existingIndex] = mergedDefault;
+
+  // Ensure FenixFlix is installed first (preserving user toggle while healing corrupted prefixes/resources/urls)
+  const fenixIndex = next.findIndex(
+    (item) =>
+      item.id === DEFAULT_FENIXFLIX_ADDON.id ||
+      item.manifestUrl === DEFAULT_FENIXFLIX_MANIFEST_URL ||
+      /fenixflix\.fenixhub\.online/i.test(item.baseUrl)
+  );
+
+  if (fenixIndex === -1) {
+    next.unshift({
+      ...DEFAULT_FENIXFLIX_ADDON,
+      installedAt: Date.now(),
+    });
+  } else {
+    const existing = next[fenixIndex];
+    const safeBaseUrl = sanitizeHttpUrl(existing.baseUrl)
+      ? existing.baseUrl.replace(/\/+$/, '')
+      : DEFAULT_FENIXFLIX_ADDON.baseUrl;
+    const safeManifestUrl = sanitizeHttpUrl(existing.manifestUrl)
+      ? existing.manifestUrl
+      : DEFAULT_FENIXFLIX_ADDON.manifestUrl;
+    const mergedPrefixes = Array.from(
+      new Set([
+        'tt',
+        'tmdb',
+        ...(Array.isArray(existing.idPrefixes) ? existing.idPrefixes : []),
+        ...DEFAULT_FENIXFLIX_ADDON.idPrefixes,
+      ])
+    );
+    const mergedResources = Array.from(
+      new Set([
+        'stream',
+        ...(Array.isArray(existing.resources) ? existing.resources : []),
+      ])
+    );
+    next[fenixIndex] = {
+      ...DEFAULT_FENIXFLIX_ADDON,
+      ...existing,
+      id: DEFAULT_FENIXFLIX_ADDON.id,
+      manifestUrl: safeManifestUrl,
+      baseUrl: safeBaseUrl,
+      logo: existing.logo ?? DEFAULT_FENIXFLIX_ADDON.logo,
+      idPrefixes: mergedPrefixes,
+      resources: mergedResources,
+      enabled: typeof existing.enabled === 'boolean' ? existing.enabled : true,
+    };
+  }
+
   return next;
 }
 
@@ -505,6 +577,32 @@ function extractSignificantTitleTokens(value?: string): string[] {
     .filter((token) => token.length >= 4 && !STREAM_STOPWORDS.has(token));
 }
 
+const RATE_LIMIT_NOTICE_STREAM_PATTERN =
+  /\b(?:muitas\s+requisi[cç][oõ]es|remover\s+o\s+bloqueio|entrar\s+com\s+o\s+discord|clique\s+aqui\s+para\s+abrir\s+o\s+site)\b/i;
+
+const UNAVAILABLE_NOTICE_STREAM_PATTERN =
+  /\b(?:addon\s+(?:nao|não)\s+(?:esta|está)\s+dispon[ií]vel|addon\s+indispon[ií]vel|indispon[ií]vel\s+no\s+momento|em\s+manuten[cç][aã]o|conteudo\s+indispon[ií]vel|conte[uú]do\s+indispon[ií]vel|muitas\s+requisi[cç][oõ]es|remover\s+o\s+bloqueio)\b/i;
+
+export function isRateLimitNoticeStream(
+  stream: Pick<StremioStreamItem, 'label' | 'description' | 'filename'>
+): boolean {
+  const combined = `${stream.label || ''} ${stream.description || ''} ${stream.filename || ''}`;
+  return RATE_LIMIT_NOTICE_STREAM_PATTERN.test(combined);
+}
+
+export function isPlaceholderAddonNoticeStream(
+  stream: Pick<StremioStreamItem, 'label' | 'description' | 'filename'>
+): boolean {
+  const combined = `${stream.label || ''} ${stream.description || ''} ${stream.filename || ''}`;
+  return UNAVAILABLE_NOTICE_STREAM_PATTERN.test(combined);
+}
+
+export function filterPlaceholderNoticeStreams(
+  streams: readonly StremioStreamItem[]
+): StremioStreamItem[] {
+  return streams.filter((stream) => !isPlaceholderAddonNoticeStream(stream));
+}
+
 export function rankAndFilterStreams(
   streams: readonly StremioStreamItem[],
   context: {
@@ -530,6 +628,8 @@ export function rankAndFilterStreams(
     probedDurationSecByUid = {},
   } = context;
 
+  const cleanStreams = filterPlaceholderNoticeStreams(streams);
+
   const expectedTokens = Array.from(
     new Set([
       ...extractSignificantTitleTokens(title),
@@ -543,7 +643,7 @@ export function rankAndFilterStreams(
       ? expectedRuntimeMinutes * 60
       : null;
 
-  const scored = streams.map((stream, originalIndex) => {
+  const scored = cleanStreams.map((stream, originalIndex) => {
     const resolvedUrl = resolvedUrlsByUid[stream.uid] || stream.url || '';
     const inspectText = [
       resolvedUrl,
@@ -629,9 +729,9 @@ export function rankAndFilterStreams(
       }
     }
 
-    // Prefer crisp HD streams cleanly when accuracy scores tie
-    if (/\b1080p\b|\bfhd\b/i.test(lowerAll)) score += 6;
-    else if (/\b4k\b|\b2160p\b/i.test(lowerAll)) score += 5;
+    // Prefer crisp 4K / HD streams cleanly when accuracy scores tie
+    if (/\b4k\b|\b2160p\b/i.test(lowerAll)) score += 14;
+    else if (/\b1080p\b|\bfhd\b/i.test(lowerAll)) score += 6;
     else if (/\b720p\b|\bhd\b/i.test(lowerAll)) score += 3;
 
     const dedupeKey =

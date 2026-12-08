@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Bookmark, Check, Play, X } from 'lucide-react';
+import { Bookmark, Check, Crown, Download, Lock, Play, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { MediaItem } from '../types/media';
+import {
+  PROTECTED_CONTAINER_PROPS,
+  PROTECTED_IMAGE_PROPS,
+} from '../utils/imageProtection';
 import { formatRuntime, formatVoteAverage } from '../utils/media';
 import { useResolvedTitleLogo } from '../utils/titleLogoCache';
 import { AwardLaurelBadge } from './AwardLaurelBadge';
@@ -11,25 +15,31 @@ import { ProtectedTitleLogo } from './ProtectedTitleLogo';
 interface MediaInfoModalProps {
   item: MediaItem | null;
   isSaved: boolean;
+  isVip?: boolean;
   onClose: () => void;
   onWatch: (item: MediaItem) => void;
+  onDownload?: (item: MediaItem) => void;
   onToggleWatchlist: (item: MediaItem) => void;
 }
 
 export function MediaInfoModal({
   item,
   isSaved,
+  isVip = false,
   onClose,
   onWatch,
+  onDownload,
   onToggleWatchlist,
 }: MediaInfoModalProps) {
   const { language, t } = useLanguage();
   const [details, setDetails] = useState<MediaItem | null>(item);
   const [logoFailed, setLogoFailed] = useState(false);
+  const [showVipNotice, setShowVipNotice] = useState(false);
 
   useEffect(() => {
     setDetails(item);
     setLogoFailed(false);
+    setShowVipNotice(false);
     if (!item) return;
 
     let active = true;
@@ -86,24 +96,28 @@ export function MediaInfoModal({
             if (e.target === e.currentTarget) onClose();
           }}
         >
-          <motion.section
+            <motion.section
             role="dialog"
             aria-modal="true"
             aria-labelledby="media-info-modal-title"
-            initial={{ opacity: 0, y: 12, scale: 0.98 }}
+            initial={{ opacity: 0, y: 12, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.98 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, y: 10, scale: 0.97 }}
+            transition={{ type: 'spring', stiffness: 340, damping: 28 }}
             className="glass-panel relative flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl shadow-2xl"
           >
             {/* Top Artwork Hero */}
-            <div className="relative aspect-[16/8.6] w-full shrink-0 overflow-hidden bg-[#101218]">
+            <div
+              {...PROTECTED_CONTAINER_PROPS}
+              className="relative aspect-[16/8.6] w-full shrink-0 select-none overflow-hidden bg-[#101218]"
+            >
               {backdrop ? (
                 <img
                   src={backdrop}
                   alt={current.title}
                   referrerPolicy="no-referrer"
-                  className="h-full w-full object-cover object-center"
+                  {...PROTECTED_IMAGE_PROPS}
+                  className="pointer-events-none h-full w-full select-none object-cover object-center"
                 />
               ) : (
                 <div
@@ -124,7 +138,7 @@ export function MediaInfoModal({
                 type="button"
                 onClick={onClose}
                 aria-label={t.closeSearch}
-                className="absolute right-4 top-4 z-20 inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-black/55 text-white backdrop-blur-md transition-colors hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-white"
+                className="apple-glass-interactive absolute right-4 top-4 z-20 inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-black/55 text-white backdrop-blur-md hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-white"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -165,7 +179,7 @@ export function MediaInfoModal({
                       onClose();
                       onWatch(current);
                     }}
-                    className="inline-flex h-10 items-center gap-2 rounded-full bg-white px-5 text-sm font-semibold text-[#111317] shadow-lg transition-transform hover:scale-[1.02] hover:bg-white/95 active:scale-[0.98]"
+                    className="apple-glass-interactive inline-flex h-10 items-center gap-2 rounded-full bg-white px-5 text-sm font-semibold text-[#111317] shadow-lg hover:bg-white/95"
                   >
                     <Play className="h-4 w-4 fill-current" aria-hidden="true" />
                     <span>{t.watchNowButton}</span>
@@ -175,7 +189,7 @@ export function MediaInfoModal({
                     type="button"
                     onClick={() => onToggleWatchlist(current)}
                     aria-pressed={isSaved}
-                    className={`inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium backdrop-blur-md transition-colors ${
+                    className={`apple-glass-interactive inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium backdrop-blur-md ${
                       isSaved
                         ? 'border-[#0a84ff]/60 bg-[#007aff]/85 text-white'
                         : 'border-white/25 bg-black/55 text-white hover:bg-black/75'
@@ -193,9 +207,47 @@ export function MediaInfoModal({
                       </>
                     )}
                   </button>
+
+                  <button
+                    type="button"
+                    data-testid="info-modal-download-btn"
+                    onClick={() => {
+                      if (!isVip) {
+                        setShowVipNotice(true);
+                        return;
+                      }
+                      onClose();
+                      if (onDownload) {
+                        onDownload(current);
+                      } else {
+                        onWatch(current);
+                      }
+                    }}
+                    className="apple-glass-interactive inline-flex h-10 items-center gap-2 rounded-full border border-white/25 bg-black/55 px-4 text-sm font-medium text-white backdrop-blur-md hover:bg-black/75"
+                  >
+                    {isVip ? (
+                      <Download className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Lock className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                    )}
+                    <span>Download</span>
+                  </button>
                 </div>
               </div>
             </div>
+
+            {showVipNotice && (
+              <div
+                role="status"
+                data-testid="info-modal-vip-notice"
+                className="mx-6 mt-4 flex items-center gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/12 px-4 py-3 text-xs text-amber-800 dark:text-amber-200"
+              >
+                <Crown className="h-4 w-4 shrink-0 text-amber-500 dark:text-amber-300" aria-hidden="true" />
+                <span className="flex-1">
+                  O download para o dispositivo é exclusivo para contas VIP. Solicite ao administrador a liberação VIP no seu e-mail Google.
+                </span>
+              </div>
+            )}
 
             {/* Body */}
             <div className="flex-1 space-y-4 overflow-y-auto p-6">

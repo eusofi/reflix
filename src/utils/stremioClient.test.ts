@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { StremioAddon } from '../types/media';
+import {
+  buildStreamCacheKey,
+  canBrowserFetchAddonUrl,
+  describeUnavailableStreamsError,
+  fetchStremioStreamsResilient,
+} from './stremioClient';
+
+const FENIX_ADDON: StremioAddon = {
+  id: 'com.fenixflix',
+  name: 'FenixFlix',
+  version: '1.3.2',
+  manifestUrl: 'https://fenixflix.fenixhub.online/manifest.json',
+  baseUrl: 'https://fenixflix.fenixhub.online',
+  resources: ['stream'],
+  types: ['movie', 'series'],
+  idPrefixes: ['tt', 'tmdb'],
+  catalogs: [],
+  enabled: true,
+  installedAt: 1,
+};
+
+const TORRENTIO_ADDON: StremioAddon = {
+  id: 'com.stremio.torrentio',
+  name: 'Torrentio',
+  version: '0.0.15',
+  manifestUrl: 'https://torrentio.strem.fun/manifest.json',
+  baseUrl: 'https://torrentio.strem.fun',
+  resources: ['stream'],
+  types: ['movie', 'series'],
+  idPrefixes: ['tt'],
+  catalogs: [],
+  enabled: true,
+  installedAt: 2,
+};
+
+test('canBrowserFetchAddonUrl enforces mixed-content safety on https pages', () => {
+  assert.equal(
+    canBrowserFetchAddonUrl('https://fenixflix.fenixhub.online', 'https:'),
+    true
+  );
+  assert.equal(
+    canBrowserFetchAddonUrl('http://insecure-addon.example.com', 'https:'),
+    false
+  );
+  assert.equal(
+    canBrowserFetchAddonUrl('http://insecure-addon.example.com', 'http:'),
+    true
+  );
+});
+
+test('fetchStremioStreamsResilient falls back to direct browser HTTPS fetch when server addon hits rate limit', async () => {
+  const calledUrls: string[] = [];
+  const fakeFetch: typeof fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    calledUrls.push(url);
+    if (url === '/api/stremio/streams') {
+      return new Response(
+        JSON.stringify({
+          imdbId: 'tt22898462',
+          streams: [
+            {
+              uid: 'tor-1',
+              addonId: 'com.stremio.torrentio',
+              addonName: 'Torrentio',
+              kind: 'torrent',
+              label: 'Torrentio 1080p',
+              infoHash: '0123456789abcdef0123456789abcdef01234567',
+            },
+          ],
+          statuses: [
+            {
+              addonId: 'com.fenixflix',
+              addonName: 'FenixFlix',
+              status: 'error',
+              count: 0,
+              rateLimited: true,
+              error: 'Rate limited',
+            },
+            {
+              addonId: 'com.stremio.torrentio',
+              addonName: 'Torrentio',
+              status: 'ok',
+              count: 1,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url === 'https://fenixflix.fenixhub.online/stream/movie/tt22898462.json') {
+      return new Response(
+        JSON.stringify({
+          streams: [
+            {
+              name: 'FenixFlix 1080p',
+              title: 'Invocação do Mal 4 Dublado',
+              url: 'https://cdn.example.com/conjuring4.mp4',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    throw new Error(`Unexpected URL: ${url}`);
+  }) as typeof fetch;
+
+  const result = await fetchStremioStreamsResilient({
+    mediaType: 'movie',
+    tmdbId: 1038392,
+    title: 'Invocação do Mal 4',
+    addons: [FENIX_ADDON, TORRENTIO_ADDON],
+    fetchImpl: fakeFetch,
+    pageProtocol: 'https:',
+  });
+
+  // Only FenixFlix (which failed on server) was queried directly from browser; Torrentio was NOT re-queried
+  assert.deepEqual(calledUrls, [
+    '/api/stremio/streams',
+    'https://fenixflix.fenixhub.online/stream/movie/tt22898462.json',
+  ]);
+  assert.equal(result.streams.length, 2);
+  assert.equal(result.streams[0].addonId, 'com.fenixflix');
+  assert.equal(result.streams[1].addonId, 'com.stremio.torrentio');
+  assert.equal(result.statuses.every((s) => s.status === 'ok'), true);
+});
+
+test('fetchStremioStreamsResilient filters rate-limit notices in browser fallback and falls back if backend fails completely', async () => {
+  const fakeFetch: typeof fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === '/api/stremio/streams') {
+      return new Response(JSON.stringify({ error: 'Server error' }), {
+        status: 502,
+      });
+    }
+    if (url.includes('fenixflix')) {
+      return new Response(
+        JSON.stringify({
+          streams: [
+            {
+              name: '⏳ Muitas Requisições',
+              title: 'Clique aqui para abrir o site',
+              externalUrl: 'https://fenixflix.fenixhub.online/configure',
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('torrentio')) {
+      return new Response(
+        JSON.stringify({
+          streams: [
+            {
+              name: 'Torrentio 4K',
+              title: 'Movie 4K',
+              infoHash: 'abcdef0123456789abcdef0123456789abcdef01',
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  }) as typeof fetch;
+
+  const result = await fetchStremioStreamsResilient({
+    mediaType: 'movie',
+    tmdbId: 550,
+    imdbId: 'tt0137523',
+    addons: [FENIX_ADDON, TORRENTIO_ADDON],
+    fetchImpl: fakeFetch,
+    pageProtocol: 'https:',
+  });
+
+  assert.equal(result.streams.length, 1);
+  assert.equal(result.streams[0].addonId, 'com.stremio.torrentio');
+});
+
+test('buildStreamCacheKey distinguishes episodes and active addon set', () => {
+  const k1 = buildStreamCacheKey({
+    mediaType: 'tv',
+    tmdbId: 1399,
+    season: 1,
+    episode: 1,
+    addons: [FENIX_ADDON],
+  });
+  const k2 = buildStreamCacheKey({
+    mediaType: 'tv',
+    tmdbId: 1399,
+    season: 1,
+    episode: 2,
+    addons: [FENIX_ADDON],
+  });
+  assert.notEqual(k1, k2);
+});
+
+test('describeUnavailableStreamsError returns neutral messages across all installed addons', () => {
+  assert.match(
+    describeUnavailableStreamsError([
+      { addonId: 'a', addonName: 'A', status: 'error', count: 0, rateLimited: true },
+    ]),
+    /addons instaladas atingiram o limite/i
+  );
+  assert.match(
+    describeUnavailableStreamsError([
+      { addonId: 'a', addonName: 'A', status: 'empty', count: 0 },
+    ]),
+    /addons instaladas/i
+  );
+});

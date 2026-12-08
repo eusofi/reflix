@@ -7,13 +7,18 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Crown,
+  Download,
   Loader2,
+  Lock,
   Pause,
   Play,
   Puzzle,
+  RotateCcw,
   Sparkles,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { CURATED_CATALOG } from '../data/catalogSeed';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -49,12 +54,23 @@ import {
   pickPreferredPlayableStream,
 } from '../utils/stremio';
 import { resolveNextEpisodeTarget } from '../utils/nextEpisode';
+import {
+  buildMediaDownloadFilename,
+  buildServerDownloadUrl,
+  getDownloadableStreams,
+  pickDownloadSourceAddons,
+} from '../utils/downloadHelper';
 import { resolveSoloStremioPlaybackUrl } from '../utils/streamPlayback';
 import { useResolvedTitleLogo } from '../utils/titleLogoCache';
 import {
   upgradeTmdbBackdropToOriginal,
   type DirectTrailerStream,
 } from '../utils/trailerStream';
+import {
+  PROTECTED_CONTAINER_PROPS,
+  PROTECTED_IMAGE_PROPS,
+  PROTECTED_MEDIA_STYLE,
+} from '../utils/imageProtection';
 import { AwardLaurelBadge } from './AwardLaurelBadge';
 import { MediaCard } from './MediaCard';
 import { ProtectedTitleLogo } from './ProtectedTitleLogo';
@@ -73,6 +89,10 @@ interface WatchViewProps {
   autoSkipIntro?: boolean;
   subtitleLanguage?: string;
   dataUsage?: ProfileDataUsageTier;
+  isVip?: boolean;
+  userEmail?: string | null;
+  initialDownloadPrompt?: boolean;
+  previewStreams?: StremioStreamItem[];
   getIdToken?: () => Promise<string>;
   devMode?: boolean;
   onOpenSettings: () => void;
@@ -101,11 +121,14 @@ function CastPortraitAvatar({ person }: { person: CastMember }) {
 
   return (
     <div
+      {...PROTECTED_CONTAINER_PROPS}
       title={person.character ? `${person.name} · ${person.character}` : person.name}
       className="relative inline-flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-[#161821] bg-[#242836] text-xs font-semibold text-white/90 shadow-md"
     >
       {person.profileUrl && !imgFailed ? (
         <img
+          {...PROTECTED_IMAGE_PROPS}
+          style={PROTECTED_MEDIA_STYLE}
           src={person.profileUrl}
           alt={person.name}
           referrerPolicy="no-referrer"
@@ -133,6 +156,10 @@ export function WatchView({
   autoSkipIntro = false,
   subtitleLanguage = 'pt-BR',
   dataUsage = 'high',
+  isVip = false,
+  userEmail = null,
+  initialDownloadPrompt = false,
+  previewStreams,
   getIdToken,
   devMode = false,
   onOpenSettings,
@@ -206,6 +233,8 @@ export function WatchView({
 
   const [stremioStreams, setStremioStreams] = useState<StremioStreamItem[]>([]);
   const [loadingStreams, setLoadingStreams] = useState<boolean>(false);
+  const [streamRetryNonce, setStreamRetryNonce] = useState<number>(0);
+  const [streamsFetchFailed, setStreamsFetchFailed] = useState<boolean>(false);
   const [selectedStream, setSelectedStream] =
     useState<StremioStreamItem | null>(null);
   const [soloProxyToken, setSoloProxyToken] = useState<string | null>(null);
@@ -219,6 +248,27 @@ export function WatchView({
   const [compatHlsLoading, setCompatHlsLoading] = useState<boolean>(false);
   const [compatHlsError, setCompatHlsError] = useState<string | null>(null);
 
+  const [vipPromptOpen, setVipPromptOpen] = useState<boolean>(false);
+  const [downloadModalTarget, setDownloadModalTarget] = useState<{
+    title: string;
+    season?: number;
+    episode?: number;
+    episodeName?: string;
+  } | null>(null);
+  const [downloadModalStreams, setDownloadModalStreams] = useState<
+    StremioStreamItem[]
+  >([]);
+  const [loadingDownloadModal, setLoadingDownloadModal] = useState<boolean>(false);
+  const [downloadModalError, setDownloadModalError] = useState<string | null>(
+    null
+  );
+  const [downloadingStreamUid, setDownloadingStreamUid] = useState<
+    string | null
+  >(null);
+  const [downloadStartedMessage, setDownloadStartedMessage] = useState<
+    string | null
+  >(null);
+
   const trailerVideoRef = useRef<HTMLVideoElement | null>(null);
   const trailerHlsRef = useRef<Hls | null>(null);
   const heroBackdropImgRef = useRef<HTMLImageElement>(null);
@@ -226,6 +276,7 @@ export function WatchView({
   const episodesScrollerRef = useRef<HTMLDivElement>(null);
   const compatRequestInFlightRef = useRef<boolean>(false);
   const compatLastOffsetRef = useRef<number>(-1);
+  const streamsAutoRetriedKeyRef = useRef<string>('');
   const latestDurationRef = useRef<number>(
     currentSourceItem.runtime ? currentSourceItem.runtime * 60 : 0
   );
@@ -468,12 +519,16 @@ export function WatchView({
     if (enabledStreamAddons.length === 0) {
       setStremioStreams([]);
       setSelectedStream(null);
+      setStreamsFetchFailed(false);
       setLoadingStreams(false);
       return;
     }
 
+    const requestIdentity = `${details.mediaType}:${details.id}:${season}:${episode}`;
     let cancelled = false;
+    let retryTimer: number | null = null;
     setLoadingStreams(true);
+    setStreamsFetchFailed(false);
     setStremioStreams([]);
     setSelectedStream(null);
 
@@ -498,26 +553,46 @@ export function WatchView({
         })),
       }),
     })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: StremioStreamsResponse | null) => {
-        if (cancelled || !data) return;
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((data: StremioStreamsResponse) => {
+        if (cancelled) return;
         const list = data.streams ?? [];
+        const hasRetryableIssue =
+          list.length === 0 &&
+          streamsAutoRetriedKeyRef.current !== requestIdentity;
+        if (hasRetryableIssue) {
+          streamsAutoRetriedKeyRef.current = requestIdentity;
+          retryTimer = window.setTimeout(() => {
+            if (!cancelled) setStreamRetryNonce((n) => n + 1);
+          }, 700);
+          return;
+        }
         setStremioStreams(list);
         setSelectedStream(
           pickPreferredPlayableStream(list, { includeTorrents: false }) ??
             pickPreferredPlayableStream(list, { includeTorrents: true })
         );
+        setLoadingStreams(false);
       })
       .catch(() => {
         if (cancelled) return;
+        if (streamsAutoRetriedKeyRef.current !== requestIdentity) {
+          streamsAutoRetriedKeyRef.current = requestIdentity;
+          retryTimer = window.setTimeout(() => {
+            if (!cancelled) setStreamRetryNonce((n) => n + 1);
+          }, 700);
+          return;
+        }
         setStremioStreams([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingStreams(false);
+        setStreamsFetchFailed(true);
+        setLoadingStreams(false);
       });
 
     return () => {
       cancelled = true;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
     };
   }, [
     playerOpen,
@@ -531,6 +606,7 @@ export function WatchView({
     season,
     episode,
     enabledStreamAddons,
+    streamRetryNonce,
   ]);
 
   const highResBackdrop = useMemo(
@@ -983,6 +1059,224 @@ export function WatchView({
     [stremioStreams]
   );
 
+  const triggerStreamDownload = useCallback(
+    async (
+      stream: StremioStreamItem,
+      target: { title: string; season?: number; episode?: number }
+    ) => {
+      const rawUrl = getPlayableStreamUrl(stream);
+      if (!rawUrl) {
+        setDownloadModalError('Este link não possui arquivo direto para download.');
+        return;
+      }
+
+      setDownloadingStreamUid(stream.uid);
+      setDownloadModalError(null);
+      setDownloadStartedMessage(null);
+
+      try {
+        const token = await ensureSoloProxyToken();
+        if (!token) {
+          throw new Error(
+            'Não foi possível autorizar o download com sua sessão.'
+          );
+        }
+
+        const filename = buildMediaDownloadFilename({
+          title: target.title,
+          mediaType: details.mediaType,
+          releaseYear: details.releaseYear,
+          season: target.season,
+          episode: target.episode,
+          stream,
+        });
+
+        const downloadHref = buildServerDownloadUrl({
+          streamUrl: rawUrl,
+          filename,
+          token,
+        });
+
+        const anchor = document.createElement('a');
+        anchor.href = downloadHref;
+        anchor.download = filename;
+        anchor.rel = 'noopener noreferrer';
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+
+        setDownloadStartedMessage(
+          `Download iniciado (${filename}). Acompanhe na barra de downloads do dispositivo.`
+        );
+      } catch (err) {
+        setDownloadModalError(
+          err instanceof Error
+            ? err.message
+            : 'Falha ao iniciar o download para o dispositivo.'
+        );
+      } finally {
+        setDownloadingStreamUid(null);
+      }
+    },
+    [
+      details.mediaType,
+      details.releaseYear,
+      ensureSoloProxyToken,
+    ]
+  );
+
+  const handleRequestDownload = useCallback(
+    async (opts?: {
+      season?: number;
+      episode?: number;
+      episodeName?: string;
+    }) => {
+      if (!isVip) {
+        setVipPromptOpen(true);
+        return;
+      }
+
+      const targetSeason =
+        details.mediaType === 'tv' ? opts?.season ?? season : undefined;
+      const targetEpisode =
+        details.mediaType === 'tv' ? opts?.episode ?? episode : undefined;
+      const matchedEp =
+        details.mediaType === 'tv'
+          ? episodes.find((ep) => ep.episodeNumber === targetEpisode)
+          : undefined;
+
+      setDownloadModalTarget({
+        title: details.title,
+        season: targetSeason,
+        episode: targetEpisode,
+        episodeName: opts?.episodeName ?? matchedEp?.name,
+      });
+      setDownloadModalError(null);
+      setDownloadStartedMessage(null);
+
+      const matchesActiveSelection =
+        details.mediaType === 'movie' ||
+        (targetSeason === season && targetEpisode === episode);
+
+      if (matchesActiveSelection && stremioStreams.length > 0) {
+        const ranked = getDownloadableStreams(stremioStreams);
+        if (ranked.length > 0) {
+          setDownloadModalStreams(ranked);
+          setLoadingDownloadModal(false);
+          return;
+        }
+      }
+
+      const downloadAddons = pickDownloadSourceAddons(enabledStreamAddons);
+
+      setLoadingDownloadModal(true);
+      setDownloadModalStreams([]);
+
+      const queryFenixStreams = async (): Promise<StremioStreamsResponse> => {
+        const res = await fetch('/api/stremio/streams', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mediaType: details.mediaType,
+            tmdbId: details.id,
+            imdbId: details.imdbId,
+            title: details.title,
+            originalTitle: details.originalTitle,
+            releaseYear: details.releaseYear,
+            episodeRuntime: matchedEp?.runtime ?? details.runtime ?? null,
+            season: targetSeason ?? 1,
+            episode: targetEpisode ?? 1,
+            addons: downloadAddons.map((a) => ({
+              id: a.id,
+              name: a.name,
+              baseUrl: a.baseUrl,
+              idPrefixes: a.idPrefixes,
+            })),
+          }),
+        });
+        return (await res.json()) as StremioStreamsResponse;
+      };
+
+      try {
+        let data = await queryFenixStreams();
+        let ranked = getDownloadableStreams(data.streams ?? []);
+        const isRateLimited = (list?: StremioStreamsResponse['statuses']) =>
+          Boolean(list?.some((s) => /limite|requisi/i.test(s.error || '')));
+
+        if (ranked.length === 0 && isRateLimited(data.statuses)) {
+          await new Promise((resolve) => window.setTimeout(resolve, 950));
+          data = await queryFenixStreams();
+          ranked = getDownloadableStreams(data.streams ?? []);
+        }
+
+        if (ranked.length > 0) {
+          setDownloadModalStreams(ranked);
+        } else if (devMode && previewStreams && previewStreams.length > 0) {
+          setDownloadModalStreams(getDownloadableStreams(previewStreams));
+        } else if (isRateLimited(data.statuses)) {
+          setDownloadModalStreams([]);
+          setDownloadModalError(
+            'A addon FenixFlix atingiu o limite temporário de requisições. Aguarde alguns segundos e tente novamente.'
+          );
+        } else {
+          setDownloadModalStreams([]);
+          setDownloadModalError(
+            'Nenhuma fonte da addon FenixFlix disponível para download neste título ou episódio.'
+          );
+        }
+      } catch {
+        if (devMode && previewStreams && previewStreams.length > 0) {
+          setDownloadModalStreams(getDownloadableStreams(previewStreams));
+        } else {
+          setDownloadModalError(
+            'Não foi possível buscar fontes da addon FenixFlix agora.'
+          );
+        }
+      } finally {
+        setLoadingDownloadModal(false);
+      }
+    },
+    [
+      isVip,
+      details.mediaType,
+      details.id,
+      details.imdbId,
+      details.title,
+      details.originalTitle,
+      details.releaseYear,
+      details.runtime,
+      season,
+      episode,
+      episodes,
+      stremioStreams,
+      enabledStreamAddons,
+      devMode,
+      previewStreams,
+    ]
+  );
+
+  const initialDownloadTriggeredRef = useRef(false);
+  useEffect(() => {
+    if (initialDownloadPrompt && !initialDownloadTriggeredRef.current) {
+      initialDownloadTriggeredRef.current = true;
+      void handleRequestDownload();
+    }
+  }, [initialDownloadPrompt, handleRequestDownload]);
+
+  useEffect(() => {
+    if (!vipPromptOpen && !downloadModalTarget) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setVipPromptOpen(false);
+        setDownloadModalTarget(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [vipPromptOpen, downloadModalTarget]);
+
   const runtimeText = formatRuntime(details.runtime);
   const localizedGenres = useMemo(() => {
     const mapped = details.genreIds
@@ -1048,9 +1342,13 @@ export function WatchView({
     >
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 -z-10 bg-[#0b0c11] transition-[background-image] duration-500"
+        className="pointer-events-none fixed inset-0 -z-20 bg-[#000000]"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-6 left-1/2 -z-10 h-[880px] w-screen -translate-x-1/2 transition-[background-image] duration-500"
         style={{
-          backgroundImage: `radial-gradient(125% 540px at 50% 0%, ${hexToRgba(paletteTo, 0.54)} 0%, ${hexToRgba(paletteFrom, 0.42)} 48%, rgba(11, 12, 17, 0.98) 88%)`,
+          backgroundImage: `radial-gradient(96% 520px at 50% 0%, ${hexToRgba(paletteTo, 0.56)} 0%, ${hexToRgba(paletteFrom, 0.42)} 42%, rgba(0, 0, 0, 0) 78%)`,
         }}
       />
       {playerOpen ? (
@@ -1068,6 +1366,25 @@ export function WatchView({
             </button>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="player-download-btn"
+                onClick={() =>
+                  void handleRequestDownload({
+                    season: details.mediaType === 'tv' ? season : undefined,
+                    episode: details.mediaType === 'tv' ? episode : undefined,
+                    episodeName: activeEpisodeInfo?.name,
+                  })
+                }
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 text-xs font-medium text-white backdrop-blur-xl transition-colors hover:bg-white/[0.16]"
+              >
+                {!isVip && (
+                  <Lock className="h-3 w-3 text-amber-300" aria-hidden="true" />
+                )}
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Download</span>
+              </button>
+
               {selectedStream &&
                 selectedStreamPlayableUrl &&
                 !isUsingSoloCompatHls && (
@@ -1136,6 +1453,7 @@ export function WatchView({
                     autoplayNextEpisode={autoplayNextEpisode}
                     onNextEpisode={handleAdvanceNextEpisode}
                     onSelectStream={(stream) => setSelectedStream(stream)}
+                    onRetryStreams={() => setStreamRetryNonce((n) => n + 1)}
                     onOpenManageAddons={onOpenSettings}
                     onTriggerCompatHls={() =>
                       void requestSoloCompatHls(
@@ -1189,19 +1507,21 @@ export function WatchView({
                       <p className="mt-3 font-display text-base font-semibold">
                         {stremioStreams.length > 0
                           ? 'Selecione uma fonte na engrenagem do player'
-                          : 'Nenhum stream encontrado nos addons ativos'}
+                          : streamsFetchFailed
+                            ? 'Falha temporária ao conectar à FenixFlix'
+                            : 'Nenhum stream encontrado nos addons ativos'}
                       </p>
                       <p className="mt-1 max-w-md text-xs text-white/70">
                         {recommendedStream
                           ? 'Inicie a opção recomendada ou alterne entre seus addons instalados pela engrenagem do player.'
-                          : 'Verifique ou adicione novos addons nas configurações ou pela engrenagem do player.'}
+                          : 'Tente recarregar as fontes agora ou verifique seus addons ativos nas configurações.'}
                       </p>
                       <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                         {recommendedStream && (
                           <button
                             type="button"
                             onClick={() => setSelectedStream(recommendedStream)}
-                            className="inline-flex h-10 items-center gap-2 rounded-full bg-white px-5 text-xs font-semibold text-[#111317] shadow-lg transition-transform hover:scale-[1.02]"
+                            className="apple-glass-interactive inline-flex h-10 items-center gap-2 rounded-full bg-white px-5 text-xs font-semibold text-[#111317] shadow-lg"
                           >
                             <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
                             <span>Reproduzir opção recomendada</span>
@@ -1209,8 +1529,16 @@ export function WatchView({
                         )}
                         <button
                           type="button"
+                          onClick={() => setStreamRetryNonce((n) => n + 1)}
+                          className="apple-glass-interactive inline-flex h-10 items-center gap-2 rounded-full border border-white/25 bg-white/15 px-4 text-xs font-semibold text-white hover:bg-white/25"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Recarregar fontes</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={onOpenSettings}
-                          className="inline-flex h-10 items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 text-xs font-medium text-white hover:bg-white/20"
+                          className="apple-glass-interactive inline-flex h-10 items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 text-xs font-medium text-white hover:bg-white/20"
                         >
                           <Puzzle className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>{t.manageAddons}</span>
@@ -1236,6 +1564,7 @@ export function WatchView({
 
             <div className="spotlight-banner-shadow relative">
               <div
+                {...PROTECTED_CONTAINER_PROPS}
                 data-testid="watch-hero-banner"
                 className="relative aspect-[16/8.6] w-full overflow-hidden rounded-t-[24px] bg-[#161820] sm:aspect-[16/7.4] sm:rounded-t-[28px] lg:aspect-[16/6.4] lg:max-h-[450px]"
                 style={{ clipPath: `url(#${clipSvgId})` }}
@@ -1250,6 +1579,8 @@ export function WatchView({
 
                 {highResBackdrop && !backdropFailed ? (
                   <img
+                    {...PROTECTED_IMAGE_PROPS}
+                    style={PROTECTED_MEDIA_STYLE}
                     ref={heroBackdropImgRef}
                     src={highResBackdrop}
                     alt={`Cena de ${details.title}`}
@@ -1439,35 +1770,57 @@ export function WatchView({
                 </div>
               )}
 
-              <div className="mt-4 grid w-full max-w-md grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  data-testid="watch-hero-play-btn"
-                  onClick={handleStartPlayback}
-                  className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-[#111317] shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition-transform hover:scale-[1.015] hover:bg-white/95 sm:h-12 sm:text-[15px]"
-                >
-                  <Play className="h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
-                  <span>{hasResumeProgress ? 'Retomar' : t.watchNowButton}</span>
-                </button>
+              <div className="mt-4 flex w-full max-w-md flex-col gap-2.5">
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    data-testid="watch-hero-play-btn"
+                    onClick={handleStartPlayback}
+                    className="apple-glass-interactive inline-flex h-11 items-center justify-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-[#111317] shadow-[0_8px_24px_rgba(0,0,0,0.35)] hover:bg-white/95 sm:h-12 sm:text-[15px]"
+                  >
+                    <Play className="h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
+                    <span>{hasResumeProgress ? 'Retomar' : t.watchNowButton}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="watch-hero-mylist-btn"
+                    onClick={() => onToggleWatchlist(details)}
+                    aria-pressed={isCurrentSaved}
+                    className="apple-glass-interactive inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-white/20 bg-white/[0.14] px-3 text-[13px] font-semibold text-white backdrop-blur-xl hover:bg-white/[0.22] sm:h-12 sm:gap-2 sm:px-4 sm:text-[15px]"
+                  >
+                    {isCurrentSaved ? (
+                      <>
+                        <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>{t.inMyListButton}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Bookmark className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>{t.addToListButton}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
 
                 <button
                   type="button"
-                  data-testid="watch-hero-mylist-btn"
-                  onClick={() => onToggleWatchlist(details)}
-                  aria-pressed={isCurrentSaved}
-                  className="inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-white/20 bg-white/[0.14] px-3 text-[13px] font-semibold text-white backdrop-blur-xl transition-colors hover:bg-white/[0.22] sm:h-12 sm:gap-2 sm:px-4 sm:text-[15px]"
+                  data-testid="watch-hero-download-btn"
+                  onClick={() =>
+                    void handleRequestDownload({
+                      season: details.mediaType === 'tv' ? season : undefined,
+                      episode: details.mediaType === 'tv' ? episode : undefined,
+                      episodeName: activeEpisodeInfo?.name,
+                    })
+                  }
+                  className="apple-glass-interactive inline-flex h-11 w-full items-center justify-center gap-2 rounded-full border border-white/20 bg-black/45 px-4 text-sm font-semibold text-white shadow-[0_8px_22px_rgba(0,0,0,0.35)] backdrop-blur-xl transition-colors hover:border-white/40 hover:bg-white/[0.16] sm:h-11"
                 >
-                  {isCurrentSaved ? (
-                    <>
-                      <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>{t.inMyListButton}</span>
-                    </>
+                  {isVip ? (
+                    <Download className="h-4 w-4 shrink-0 text-white" aria-hidden="true" />
                   ) : (
-                    <>
-                      <Bookmark className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>{t.addToListButton}</span>
-                    </>
+                    <Lock className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
                   )}
+                  <span className="truncate">Download</span>
                 </button>
               </div>
             </div>
@@ -1734,11 +2087,18 @@ export function WatchView({
                   ep.voteAverage > 0;
 
                 return (
-                  <button
+                  <div
                     key={ep.episodeNumber}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     data-testid={`episode-card-${ep.episodeNumber}`}
                     onClick={() => handleEpisodeSelect(ep.episodeNumber, !playerOpen)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleEpisodeSelect(ep.episodeNumber, !playerOpen);
+                      }
+                    }}
                     aria-current={isCurrent ? 'true' : undefined}
                     style={{
                       backgroundColor: hexToRgba(
@@ -1749,77 +2109,106 @@ export function WatchView({
                         ? hexToRgba(themePalette.accent, 0.58)
                         : hexToRgba(themePalette.accent, 0.2),
                     }}
-                    className="group w-[272px] shrink-0 snap-start rounded-2xl border p-3.5 text-left backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 sm:w-[300px]"
+                    className="apple-glass-card group flex w-[272px] shrink-0 cursor-pointer snap-start flex-col justify-between rounded-2xl border p-3.5 text-left backdrop-blur-xl focus-visible:outline-2 focus-visible:outline-white sm:w-[300px]"
                   >
-                    <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black/45">
-                      {showThumb && !isThumbLoaded && (
-                        <div
-                          aria-hidden="true"
-                          className="mirror-shimmer pointer-events-none absolute inset-0"
-                        />
-                      )}
-                      {showThumb ? (
-                        <img
-                          ref={(el) => {
-                            if (
-                              el?.complete &&
-                              el.naturalWidth > 0 &&
-                              !loadedEpisodeImgs[epKey]
-                            ) {
+                    <div>
+                      <div
+                        {...PROTECTED_CONTAINER_PROPS}
+                        className="relative aspect-video w-full overflow-hidden rounded-xl bg-black/45"
+                      >
+                        {showThumb && !isThumbLoaded && (
+                          <div
+                            aria-hidden="true"
+                            className="mirror-shimmer pointer-events-none absolute inset-0"
+                          />
+                        )}
+                        {showThumb ? (
+                          <img
+                            {...PROTECTED_IMAGE_PROPS}
+                            style={PROTECTED_MEDIA_STYLE}
+                            ref={(el) => {
+                              if (
+                                el?.complete &&
+                                el.naturalWidth > 0 &&
+                                !loadedEpisodeImgs[epKey]
+                              ) {
+                                setLoadedEpisodeImgs((prev) =>
+                                  prev[epKey] ? prev : { ...prev, [epKey]: true }
+                                );
+                              }
+                            }}
+                            src={thumbUrl!}
+                            alt={`${ep.episodeNumber}. ${ep.name}`}
+                            referrerPolicy="no-referrer"
+                            onLoad={() =>
                               setLoadedEpisodeImgs((prev) =>
                                 prev[epKey] ? prev : { ...prev, [epKey]: true }
-                              );
+                              )
                             }
-                          }}
-                          src={thumbUrl!}
-                          alt={`${ep.episodeNumber}. ${ep.name}`}
-                          draggable={false}
-                          referrerPolicy="no-referrer"
-                          onLoad={() =>
-                            setLoadedEpisodeImgs((prev) =>
-                              prev[epKey] ? prev : { ...prev, [epKey]: true }
-                            )
-                          }
-                          onError={() =>
-                            setFailedEpisodeImgs((prev) => ({
-                              ...prev,
-                              [epKey]: true,
-                            }))
-                          }
-                          className={`h-full w-full object-cover object-center transition-all duration-300 group-hover:scale-[1.03] ${
-                            isThumbLoaded ? 'opacity-100' : 'opacity-0'
-                          }`}
-                        />
-                      ) : (
-                        <div
-                          className="h-full w-full"
-                          style={{
-                            background: `linear-gradient(135deg, ${paletteFrom} 0%, ${paletteTo} 100%)`,
-                          }}
-                        />
-                      )}
+                            onError={() =>
+                              setFailedEpisodeImgs((prev) => ({
+                                ...prev,
+                                [epKey]: true,
+                              }))
+                            }
+                            className={`h-full w-full object-cover object-center transition-all duration-300 group-hover:scale-[1.03] ${
+                              isThumbLoaded ? 'opacity-100' : 'opacity-0'
+                            }`}
+                          />
+                        ) : (
+                          <div
+                            className="h-full w-full"
+                            style={{
+                              background: `linear-gradient(135deg, ${paletteFrom} 0%, ${paletteTo} 100%)`,
+                            }}
+                          />
+                        )}
 
-                      {hasVoteBadge && (
-                        <div className="pointer-events-none absolute left-1/2 top-0 z-10 -translate-x-1/2 rounded-b-lg bg-[#20c9c3] px-2.5 py-0.5 text-[11px] font-bold tracking-tight text-[#042f2e] tabular-nums shadow-sm">
-                          TMDB {ep.voteAverage!.toFixed(1)}
-                        </div>
-                      )}
+                        {hasVoteBadge && (
+                          <div className="pointer-events-none absolute left-1/2 top-0 z-10 -translate-x-1/2 rounded-b-lg bg-[#20c9c3] px-2.5 py-0.5 text-[11px] font-bold tracking-tight text-[#042f2e] tabular-nums shadow-sm">
+                            TMDB {ep.voteAverage!.toFixed(1)}
+                          </div>
+                        )}
 
-                      {typeof ep.runtime === 'number' && ep.runtime > 0 && (
-                        <span className="pointer-events-none absolute bottom-2 right-2 z-10 rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-semibold text-white tabular-nums backdrop-blur-sm">
-                          {ep.runtime} m
-                        </span>
-                      )}
+                        {typeof ep.runtime === 'number' && ep.runtime > 0 && (
+                          <span className="pointer-events-none absolute bottom-2 right-2 z-10 rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-semibold text-white tabular-nums backdrop-blur-sm">
+                            {ep.runtime} m
+                          </span>
+                        )}
+                      </div>
+
+                      <h3 className="font-display mt-3 line-clamp-1 text-sm font-bold tracking-tight text-white sm:text-[15px]">
+                        {ep.episodeNumber}. {ep.name}
+                      </h3>
+
+                      <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-white/75 sm:text-[13px]">
+                        {ep.overview || 'Sinopse indisponível para este episódio.'}
+                      </p>
                     </div>
 
-                    <h3 className="font-display mt-3 line-clamp-1 text-sm font-bold tracking-tight text-white sm:text-[15px]">
-                      {ep.episodeNumber}. {ep.name}
-                    </h3>
-
-                    <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-white/75 sm:text-[13px]">
-                      {ep.overview || 'Sinopse indisponível para este episódio.'}
-                    </p>
-                  </button>
+                    <div className="mt-3 pt-1">
+                      <button
+                        type="button"
+                        data-testid={`episode-download-btn-${ep.episodeNumber}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleRequestDownload({
+                            season,
+                            episode: ep.episodeNumber,
+                            episodeName: ep.name,
+                          });
+                        }}
+                        className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.08] px-3 text-xs font-semibold text-white transition-colors hover:border-white/30 hover:bg-white/[0.18]"
+                      >
+                        {isVip ? (
+                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <Lock className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                        )}
+                        <span>Download</span>
+                      </button>
+                    </div>
+                  </div>
                 );
               })}
             </div>
@@ -1986,12 +2375,204 @@ export function WatchView({
           type="button"
           data-testid="watch-sticky-back-button"
           onClick={onBack}
-          className="inline-flex h-11 items-center gap-2 rounded-full border border-white/25 bg-[#1a1d26]/88 px-7 text-sm font-semibold text-white shadow-[0_14px_34px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-2xl transition-transform hover:scale-[1.03] hover:bg-[#232734]/95"
+          className="apple-glass-interactive inline-flex h-11 items-center gap-2 rounded-full border border-white/25 bg-[#1a1d26]/88 px-7 text-sm font-semibold text-white shadow-[0_14px_34px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-2xl hover:bg-[#232734]/95"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           <span>Voltar</span>
         </button>
       </div>
+
+      {/* VIP Exclusive Download Prompt Modal */}
+      {vipPromptOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setVipPromptOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="vip-download-modal-title"
+            data-testid="vip-download-modal"
+            className="relative w-full max-w-md overflow-hidden rounded-3xl border border-white/20 bg-[#14161f]/92 p-6 text-center text-white shadow-[0_24px_64px_rgba(0,0,0,0.85)] backdrop-blur-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => setVipPromptOpen(false)}
+              aria-label="Fechar aviso VIP"
+              className="absolute right-4 top-4 inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white/80 transition-colors hover:bg-white/[0.16] hover:text-white"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/15 text-amber-300 shadow-[0_8px_24px_rgba(245,158,11,0.25)]">
+              <Crown className="h-7 w-7" aria-hidden="true" />
+            </div>
+
+            <h2
+              id="vip-download-modal-title"
+              className="font-display mt-4 text-xl font-bold tracking-tight text-white"
+            >
+              Download exclusivo para VIPs
+            </h2>
+
+            <p className="mt-2.5 text-sm leading-relaxed text-white/75">
+              O download direto de filmes e episódios para o armazenamento do dispositivo é um benefício exclusivo do plano VIP.
+            </p>
+
+            {userEmail && (
+              <p className="mt-3 rounded-xl border border-white/10 bg-white/[0.05] px-3 py-2 font-mono text-xs text-white/85">
+                Conta atual: {userEmail}
+              </p>
+            )}
+
+            <p className="mt-3 text-xs text-white/60">
+              Após adquirir um plano VIP, solicite ao administrador a liberação no seu e-mail Google.
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setVipPromptOpen(false)}
+              className="mt-5 inline-flex h-11 w-full items-center justify-center rounded-full bg-white px-6 text-sm font-semibold text-[#111317] shadow-lg transition-colors hover:bg-white/90"
+            >
+              Entendi
+            </button>
+          </section>
+        </div>
+      )}
+
+      {/* VIP Download File / Quality Picker Modal */}
+      {downloadModalTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDownloadModalTarget(null);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="download-picker-modal-title"
+            data-testid="download-picker-modal"
+            className="relative flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/20 bg-[#14161f]/94 text-white shadow-[0_24px_64px_rgba(0,0,0,0.85)] backdrop-blur-2xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-white/10 px-6 py-4">
+              <div className="min-w-0">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                  <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Download VIP</span>
+                </span>
+                <h2
+                  id="download-picker-modal-title"
+                  className="font-display mt-0.5 truncate text-lg font-bold text-white"
+                >
+                  {downloadModalTarget.title}
+                </h2>
+                {downloadModalTarget.season !== undefined &&
+                  downloadModalTarget.episode !== undefined && (
+                    <p className="mt-0.5 truncate text-xs text-white/70">
+                      Temporada {downloadModalTarget.season} · Episódio{' '}
+                      {downloadModalTarget.episode}
+                      {downloadModalTarget.episodeName
+                        ? ` — ${downloadModalTarget.episodeName}`
+                        : ''}
+                    </p>
+                  )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setDownloadModalTarget(null)}
+                aria-label="Fechar opções de download"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white/80 transition-colors hover:bg-white/[0.16] hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto p-6">
+              {downloadStartedMessage && (
+                <div
+                  role="status"
+                  className="rounded-2xl border border-emerald-400/35 bg-emerald-500/15 px-4 py-3 text-xs font-medium text-emerald-200"
+                >
+                  {downloadStartedMessage}
+                </div>
+              )}
+
+              {downloadModalError && (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-red-400/30 bg-red-500/15 px-4 py-3 text-xs font-medium text-red-200"
+                >
+                  {downloadModalError}
+                </div>
+              )}
+
+              {loadingDownloadModal ? (
+                <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
+                  <Loader2 className="h-7 w-7 animate-spin text-white/85" />
+                  <p className="text-xs text-white/70">
+                    Buscando arquivos disponíveis para download...
+                  </p>
+                </div>
+              ) : downloadModalStreams.length === 0 ? (
+                <p className="py-6 text-center text-sm text-white/70">
+                  Nenhuma fonte compatível para download foi encontrada no momento.
+                </p>
+              ) : (
+                <ul className="space-y-2.5">
+                  {downloadModalStreams.map((stream) => {
+                    const isBusy = downloadingStreamUid === stream.uid;
+                    return (
+                      <li key={stream.uid}>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          data-testid={`download-stream-option-${stream.uid}`}
+                          onClick={() =>
+                            void triggerStreamDownload(
+                              stream,
+                              downloadModalTarget
+                            )
+                          }
+                          className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/12 bg-white/[0.06] px-4 py-3 text-left transition-colors hover:border-white/30 hover:bg-white/[0.12] disabled:opacity-60"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-semibold text-white">
+                                {stream.label}
+                              </span>
+                              <span className="font-mono text-[11px] text-white/55">
+                                {stream.addonName}
+                              </span>
+                            </div>
+                            {stream.description && (
+                              <p className="mt-0.5 line-clamp-2 text-xs text-white/65">
+                                {stream.description}
+                              </p>
+                            )}
+                          </div>
+
+                          <span className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#111317]">
+                            {isBusy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                            <span>{isBusy ? 'Preparando' : 'Download'}</span>
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

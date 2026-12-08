@@ -5,7 +5,6 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from '../i18n/translations';
 import { getPrivateLoginCopy } from '../utils/privateLoginCopy';
 import { ProtectedBrandLogo } from './ProtectedBrandLogo';
-import { SnowfallOverlay } from './SnowfallOverlay';
 import { SplashScreen } from './SplashScreen';
 
 interface PrivateLoginScreenProps {
@@ -195,24 +194,22 @@ export function PrivateLoginScreen({
   return (
     <div
       data-testid="private-login-screen"
-      className="relative flex min-h-screen w-full items-center justify-center overflow-x-hidden bg-[#1c1d21]/78 px-5 py-8 text-[#f5f5f7]"
+      className="relative flex min-h-screen w-full items-center justify-center overflow-x-hidden bg-[#090b10] px-5 py-8 text-[#f5f5f7]"
     >
-      {/* Blurred translucent medium-dark gray atmospheric glow */}
+      {/* Subtle obsidian & midnight-blue atmospheric glow */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 overflow-hidden"
       >
-        <div className="absolute -top-24 left-1/2 h-[380px] w-[620px] -translate-x-1/2 rounded-full bg-[#c8ccd6]/14 blur-[110px]" />
-        <div className="absolute bottom-[-120px] right-[-80px] h-[340px] w-[420px] rounded-full bg-[#9ca1ad]/12 blur-[110px]" />
+        <div className="absolute -top-24 left-1/2 h-[420px] w-[680px] -translate-x-1/2 rounded-full bg-[#24437a]/22 blur-[120px]" />
+        <div className="absolute bottom-[-120px] right-[-80px] h-[340px] w-[420px] rounded-full bg-[#2b305c]/20 blur-[110px]" />
       </div>
-
-      <SnowfallOverlay density={48} />
 
       <main className="relative z-10 flex w-full items-center justify-center">
         <motion.section
-          initial={{ opacity: 0, y: 10, scale: 0.985 }}
+          initial={{ opacity: 0, y: 12, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ type: 'spring', stiffness: 320, damping: 28 }}
           className="glass-panel w-full max-w-[420px] rounded-2xl px-7 py-9 text-center shadow-[0_24px_64px_rgba(0,0,0,0.82)] sm:px-9 sm:py-10"
         >
           <ReflixWordmark />
@@ -247,7 +244,7 @@ export function PrivateLoginScreen({
                   type="button"
                   disabled={signingIn}
                   onClick={onSwitchGoogleAccount}
-                  className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-white px-6 text-[15px] font-semibold text-[#111215] shadow-[0_8px_24px_rgba(0,0,0,0.45)] transition-colors hover:bg-[#e5e7eb] active:scale-[0.99] disabled:opacity-60"
+                  className="apple-glass-interactive inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-white px-6 text-[15px] font-semibold text-[#111215] shadow-[0_8px_24px_rgba(0,0,0,0.45)] hover:bg-[#e5e7eb] disabled:opacity-60"
                 >
                   {signingIn ? (
                     <Loader2 className="h-4 w-4 animate-spin text-[#111215]" aria-hidden="true" />
@@ -260,7 +257,7 @@ export function PrivateLoginScreen({
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full border border-white/[0.12] bg-white/[0.05] px-5 text-sm font-medium text-[#d1d1d6] transition-colors hover:bg-white/[0.1]"
+                  className="apple-glass-interactive inline-flex h-11 w-full items-center justify-center gap-2 rounded-full border border-white/[0.12] bg-white/[0.05] px-5 text-sm font-medium text-[#d1d1d6] hover:bg-white/[0.1]"
                 >
                   <LogOut className="h-4 w-4" aria-hidden="true" />
                   <span>{copy.signOutButton}</span>
@@ -296,7 +293,7 @@ export function PrivateLoginScreen({
                 onClick={onGoogleSignIn}
                 aria-label={copy.signInAriaLabel}
                 data-testid="private-login-signin-btn"
-                className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-white px-6 text-[15px] font-semibold text-[#111215] shadow-[0_8px_24px_rgba(0,0,0,0.45)] transition-colors hover:bg-[#e5e7eb] active:scale-[0.99] disabled:opacity-60"
+                className="apple-glass-interactive mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-white px-6 text-[15px] font-semibold text-[#111215] shadow-[0_8px_24px_rgba(0,0,0,0.45)] hover:bg-[#e5e7eb] disabled:opacity-60"
               >
                 {signingIn && (
                   <Loader2 className="h-4 w-4 animate-spin text-[#111215]" aria-hidden="true" />

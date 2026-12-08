@@ -61,6 +61,66 @@
         "updatedAt"
       ]
     },
+    "VipUser": {
+      "title": "VipUser",
+      "description": "VIP membership record granted by the REFLIX project owner to unlock movie and episode downloads.",
+      "type": "object",
+      "properties": {
+        "emailLower": {
+          "type": "string",
+          "format": "email",
+          "description": "Normalized lowercase Google email address of the VIP member.",
+          "minLength": 5,
+          "maxLength": 160,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional friendly name assigned by the owner.",
+          "maxLength": 80
+        },
+        "planLabel": {
+          "type": "string",
+          "description": "Optional VIP plan label (e.g. VIP Mensal, VIP Anual).",
+          "maxLength": 60
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether VIP download privileges are currently active."
+        },
+        "addedByUid": {
+          "type": "string",
+          "description": "UID of the owner who granted VIP status.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "addedByEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email of the owner who granted VIP status.",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when VIP access was granted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last VIP status update."
+        }
+      },
+      "required": [
+        "emailLower",
+        "active",
+        "addedByUid",
+        "addedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "UserProfile": {
       "title": "UserProfile",
       "description": "Streaming viewing profile belonging to an authorized REFLIX account with avatar, PIN lock, language, playback, and data usage settings.",
@@ -165,6 +225,10 @@
     "/allowed_users/{emailKey}": {
       "schema": { "$ref": "#/entities/AllowedUser" },
       "description": "Owner-managed private allowlist keyed by lowercase email address."
+    },
+    "/vip_users/{emailKey}": {
+      "schema": { "$ref": "#/entities/VipUser" },
+      "description": "Owner-managed VIP membership list unlocking movie and episode downloads."
     },
     "/users/{userId}/profiles/{profileId}": {
       "schema": { "$ref": "#/entities/UserProfile" },

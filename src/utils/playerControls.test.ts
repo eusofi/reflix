@@ -13,6 +13,7 @@ import {
   nextFillMode,
   nextPlaybackRate,
   parsePlayerPreferences,
+  resolvePlayerPopoverLayout,
   volumePercentToGain,
   volumePercentToNativeVolume,
 } from './playerControls';
@@ -130,5 +131,57 @@ test('same-origin / blob URL detection handles relative, blob, and external URLs
   assert.equal(
     isSameOriginOrMediaStreamUrl('https://cdn.other.com/stream.mp4', 'https://reflix.app'),
     false
+  );
+});
+
+test('resolvePlayerPopoverLayout prevents clipping across mobile 100% zoom, landscape fullscreen, and desktop', () => {
+  assert.deepEqual(
+    resolvePlayerPopoverLayout({
+      containerWidth: 360,
+      containerHeight: 202,
+      viewportWidth: 390,
+      isFullscreen: false,
+    }),
+    { mode: 'portal-sheet', maxHeightPx: null }
+  );
+
+  assert.deepEqual(
+    resolvePlayerPopoverLayout({
+      containerWidth: 0,
+      containerHeight: 0,
+      viewportWidth: 390,
+      isFullscreen: false,
+    }),
+    { mode: 'portal-sheet', maxHeightPx: null }
+  );
+
+  assert.deepEqual(
+    resolvePlayerPopoverLayout({
+      containerWidth: 844,
+      containerHeight: 390,
+      viewportWidth: 844,
+      isFullscreen: true,
+    }),
+    { mode: 'fullscreen-centered', maxHeightPx: 366 }
+  );
+
+  assert.deepEqual(
+    resolvePlayerPopoverLayout({
+      containerWidth: 976,
+      containerHeight: 549,
+      viewportWidth: 1440,
+      isFullscreen: false,
+    }),
+    { mode: 'anchored', maxHeightPx: 400 }
+  );
+
+  assert.deepEqual(
+    resolvePlayerPopoverLayout({
+      containerWidth: 760,
+      containerHeight: 428,
+      viewportWidth: 1024,
+      isFullscreen: false,
+    }),
+    { mode: 'anchored', maxHeightPx: 320 }
   );
 });

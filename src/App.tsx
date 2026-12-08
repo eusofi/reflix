@@ -38,7 +38,6 @@ import {
   type SaveProfilePayload,
 } from './components/ProfileGateScreen';
 import { SettingsModal } from './components/SettingsModal';
-import { SnowfallOverlay } from './components/SnowfallOverlay';
 import { SplashScreen } from './components/SplashScreen';
 import { StreamingPlatformsRail } from './components/StreamingPlatformsRail';
 import { TopTenSection } from './components/TopTenSection';
@@ -70,6 +69,7 @@ import {
   isValidAvatarId,
   isValidEmailAddress,
   isValidTmdbAvatarUrl,
+  isVipAccount,
   normalizeEmail,
   resolveProfileSettings,
   sanitizeProfileDocId,
@@ -87,8 +87,10 @@ import {
 import { filterMediaCatalog, getMediaKey } from './utils/media';
 import { getPlatformBySlug } from './utils/platforms';
 import {
+  clearDefaultAddonDismissed,
   ensureDefaultMemberAddons,
   loadInstalledAddons,
+  markDefaultAddonDismissed,
 } from './utils/stremio';
 import {
   createEmptyTasteProfile,
@@ -97,6 +99,7 @@ import {
   saveTasteProfile,
   type TasteProfile,
 } from './utils/tasteProfile';
+import { collectUniqueGateBackdrops } from './utils/profileGateUtils';
 
 const WATCHLIST_STORAGE_KEY = 'reflix:watchlist:v1';
 const CONTINUE_WATCHING_LEGACY_KEY = 'reflix:continue-watching:v1';
@@ -151,6 +154,7 @@ export default function App() {
   >('loading');
   const [signingIn, setSigningIn] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [vipAccessActive, setVipAccessActive] = useState<boolean>(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -167,8 +171,8 @@ export default function App() {
     useState<boolean>(false);
   const seededDefaultProfileRef = useRef<string | null>(null);
 
-  // Atmospheric backdrop for login / profile gate
-  const [gateBackdropUrl, setGateBackdropUrl] = useState<string | null>(null);
+  // Atmospheric sharp backdrop carousel for login / profile gate
+  const [gateBackdrops, setGateBackdrops] = useState<string[]>([]);
 
   // Catalog & Player State
   const [activeSection, setActiveSection] = useState<NavSection>('home');
@@ -205,6 +209,7 @@ export default function App() {
     season?: number;
     episode?: number;
     resumeTime?: number;
+    openDownloadOnMount?: boolean;
   } | null>(null);
   const activeMedia = activePlayback?.item ?? null;
 
@@ -219,6 +224,11 @@ export default function App() {
         )
       ),
     [firebaseUser]
+  );
+
+  const isVip = useMemo(
+    () => isVipAccount({ isOwner, vipRecordActive: vipAccessActive }),
+    [isOwner, vipAccessActive]
   );
 
   const activeProfile = useMemo(
@@ -273,21 +283,40 @@ export default function App() {
     }
   }, [isDark]);
 
-  // Fetch atmospheric backdrop for Login / Profile Gate screens
+  // Fetch sharp movie & TV backdrops for Login / Profile Gate carousel
   useEffect(() => {
-    fetch(`/api/top10?type=movie&lang=${encodeURIComponent(language)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { items?: MediaItem[] } | null) => {
-        const firstWithBackdrop = (data?.items ?? []).find(
-          (item) => Boolean(item.backdropUrl)
-        );
-        if (firstWithBackdrop?.backdropUrl) {
-          setGateBackdropUrl(firstWithBackdrop.backdropUrl);
+    let active = true;
+    Promise.allSettled([
+      fetch(`/api/top10?type=movie&lang=${encodeURIComponent(language)}`).then((res) =>
+        res.ok ? (res.json() as Promise<{ items?: MediaItem[] }>) : null
+      ),
+      fetch(`/api/top10?type=tv&lang=${encodeURIComponent(language)}`).then((res) =>
+        res.ok ? (res.json() as Promise<{ items?: MediaItem[] }>) : null
+      ),
+    ])
+      .then((results) => {
+        if (!active) return;
+        const movieItems =
+          results[0].status === 'fulfilled' ? (results[0].value?.items ?? []) : [];
+        const tvItems =
+          results[1].status === 'fulfilled' ? (results[1].value?.items ?? []) : [];
+        const interleaved: MediaItem[] = [];
+        const maxLen = Math.max(movieItems.length, tvItems.length);
+        for (let i = 0; i < maxLen; i += 1) {
+          if (movieItems[i]) interleaved.push(movieItems[i]);
+          if (tvItems[i]) interleaved.push(tvItems[i]);
+        }
+        const collected = collectUniqueGateBackdrops(interleaved, 12);
+        if (collected.length > 0) {
+          setGateBackdrops(collected);
         }
       })
       .catch(() => {
-        // Optional ambient backdrop
+        // Optional ambient backdrop carousel
       });
+    return () => {
+      active = false;
+    };
   }, [language]);
 
   // Complete Google OAuth redirect sign-in after returning to the app.
@@ -381,6 +410,36 @@ export default function App() {
 
     return () => unsubscribe();
   }, []);
+
+  // Listen to user's VIP download entitlement in Firestore
+  useEffect(() => {
+    if (!authReady || !firebaseUser || accessStatus !== 'authorized') {
+      setVipAccessActive(false);
+      return;
+    }
+    if (isOwner) {
+      setVipAccessActive(true);
+      return;
+    }
+    if (!firebaseUser.emailVerified || !isValidEmailAddress(firebaseUser.email)) {
+      setVipAccessActive(false);
+      return;
+    }
+
+    const emailLower = normalizeEmail(firebaseUser.email);
+    const vipDocRef = doc(db, 'vip_users', emailLower);
+    const unsubscribe = onSnapshot(
+      vipDocRef,
+      (docSnap) => {
+        setVipAccessActive(docSnap.exists() && docSnap.data()?.active === true);
+      },
+      () => {
+        setVipAccessActive(false);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [authReady, firebaseUser, accessStatus, isOwner]);
 
   // Listen to authorized user's profiles in Firestore
   useEffect(() => {
@@ -980,6 +1039,7 @@ export default function App() {
   }, []);
 
   const handleInstallAddon = useCallback((addon: StremioAddon) => {
+    clearDefaultAddonDismissed(addon.id);
     setInstalledAddons((prev) => {
       const filtered = prev.filter(
         (existing) =>
@@ -997,6 +1057,7 @@ export default function App() {
   }, []);
 
   const handleRemoveAddon = useCallback((addonId: string) => {
+    markDefaultAddonDismissed(addonId);
     setInstalledAddons((prev) => prev.filter((a) => a.id !== addonId));
   }, []);
 
@@ -1013,6 +1074,23 @@ export default function App() {
         season: saved?.season,
         episode: saved?.episode,
         resumeTime: saved?.currentTime,
+      });
+    },
+    [continueWatching]
+  );
+
+  const handleDownloadMedia = useCallback(
+    (item: MediaItem) => {
+      const key = getMediaKey(item);
+      const saved = continueWatching.find(
+        (entry) => getMediaKey(entry.media) === key
+      );
+      setActivePlayback({
+        item,
+        season: saved?.season,
+        episode: saved?.episode,
+        resumeTime: saved?.currentTime,
+        openDownloadOnMount: true,
       });
     },
     [continueWatching]
@@ -1152,7 +1230,7 @@ export default function App() {
       <MotionConfig reducedMotion="user">
         <PrivateLoginScreen
           mode="signed-out"
-          backdropUrl={gateBackdropUrl}
+          backdropUrl={gateBackdrops[0] ?? null}
           authError={authError}
           signingIn={signingIn}
           onGoogleSignIn={handleGoogleSignIn}
@@ -1168,6 +1246,8 @@ export default function App() {
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('profile-preview') === '1'
   ) {
+    const previewManageMode =
+      new URLSearchParams(window.location.search).get('manage') === '1';
     return (
       <MotionConfig reducedMotion="user">
         <ProfileGateScreen
@@ -1179,7 +1259,7 @@ export default function App() {
               avatarId: DEFAULT_AVATAR_ID,
               isKids: false,
               isLocked: true,
-              pinHash: 'a'.repeat(64),
+              pinHash: '03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4',
               displayLanguage: 'pt-BR',
               subtitleLanguage: 'pt-BR',
               autoplayNextEpisode: true,
@@ -1196,8 +1276,8 @@ export default function App() {
             },
           ]}
           loadingProfiles={false}
-          initialManageMode
-          backdropUrl={gateBackdropUrl}
+          initialManageMode={previewManageMode}
+          backdropUrls={gateBackdrops}
           userEmail="pedrogabrielsoarez88@gmail.com"
           isOwner
           onSelectProfile={() => {}}
@@ -1224,7 +1304,7 @@ export default function App() {
       <MotionConfig reducedMotion="user">
         <PrivateLoginScreen
           mode="signed-out"
-          backdropUrl={gateBackdropUrl}
+          backdropUrl={gateBackdrops[0] ?? null}
           authError={authError}
           signingIn={signingIn}
           onGoogleSignIn={handleGoogleSignIn}
@@ -1240,7 +1320,7 @@ export default function App() {
       <MotionConfig reducedMotion="user">
         <PrivateLoginScreen
           mode="denied"
-          backdropUrl={gateBackdropUrl}
+          backdropUrl={gateBackdrops[0] ?? null}
           userEmail={firebaseUser.email}
           authError={authError}
           signingIn={signingIn}
@@ -1261,7 +1341,7 @@ export default function App() {
           profiles={profiles}
           loadingProfiles={loadingProfiles}
           initialManageMode={profileGateManageMode}
-          backdropUrl={gateBackdropUrl}
+          backdropUrls={gateBackdrops}
           userEmail={firebaseUser.email || ''}
           isOwner={isOwner}
           onSelectProfile={handleSelectProfile}
@@ -1303,7 +1383,6 @@ export default function App() {
           isPlatformThemeActive ? 'platform-theme-dark text-[#f5f5f7]' : ''
         }`}
       >
-        {!activePlayback && <SnowfallOverlay />}
         {isPlatformThemeActive && selectedPlatformConfig && (
           <div
             aria-hidden="true"
@@ -1372,6 +1451,9 @@ export default function App() {
                   autoSkipIntro={activeProfileSettings.autoSkipIntro}
                   subtitleLanguage={activeProfileSettings.subtitleLanguage}
                   dataUsage={activeProfileSettings.dataUsage}
+                  isVip={isVip}
+                  userEmail={firebaseUser.email}
+                  initialDownloadPrompt={Boolean(activePlayback.openDownloadOnMount)}
                   getIdToken={() => firebaseUser.getIdToken()}
                   onOpenSettings={() => openSettingsModal('addons')}
                   onSelectMedia={handleOpenMedia}
@@ -1593,8 +1675,10 @@ export default function App() {
           isSaved={
             infoModalItem ? watchlistKeys.has(getMediaKey(infoModalItem)) : false
           }
+          isVip={isVip}
           onClose={() => setInfoModalItem(null)}
           onWatch={handleOpenMedia}
+          onDownload={handleDownloadMedia}
           onToggleWatchlist={toggleWatchlist}
         />
       </div>

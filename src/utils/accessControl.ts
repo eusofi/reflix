@@ -10,6 +10,7 @@ export const OWNER_EMAILS = [
 // Synchronized verbatim with firebase-blueprint.json schema boundaries
 export const EMAIL_MAX_LENGTH = 160;
 export const DISPLAY_NAME_MAX_LENGTH = 80;
+export const PLAN_LABEL_MAX_LENGTH = 60;
 export const PROFILE_NAME_MAX_LENGTH = 32;
 export const AVATAR_ID_MAX_LENGTH = 64;
 export const AVATAR_URL_MAX_LENGTH = 500;
@@ -58,6 +59,17 @@ export function sanitizeProfileName(raw: string): string {
 
 export function sanitizeDisplayName(raw: string): string {
   return raw.replace(/\s+/g, ' ').trim().slice(0, DISPLAY_NAME_MAX_LENGTH);
+}
+
+export function sanitizePlanLabel(raw: string): string {
+  return raw.replace(/\s+/g, ' ').trim().slice(0, PLAN_LABEL_MAX_LENGTH);
+}
+
+export function isVipAccount(input: {
+  isOwner: boolean;
+  vipRecordActive: boolean;
+}): boolean {
+  return Boolean(input.isOwner || input.vipRecordActive);
 }
 
 export function isValidAvatarId(avatarId: string): boolean {

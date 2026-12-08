@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -33,9 +33,21 @@ import {
   sanitizeProfileName,
   verifyProfilePin,
 } from '../utils/accessControl';
+import {
+  PROTECTED_CONTAINER_PROPS,
+  PROTECTED_IMAGE_PROPS,
+  PROTECTED_MEDIA_STYLE,
+} from '../utils/imageProtection';
+import {
+  PROFILE_PIN_LENGTH,
+  getPinCellStates,
+  nextCarouselIndex,
+  sanitizePinDigits,
+  shouldShowProfileLockBadge,
+  shouldTriggerPinCompletionAnimation,
+} from '../utils/profileGateUtils';
 import { ProfileAvatarVisual } from './ProfileAvatarVisual';
 import { ProtectedBrandLogo } from './ProtectedBrandLogo';
-import { SnowfallOverlay } from './SnowfallOverlay';
 
 export interface SaveProfilePayload {
   id?: string;
@@ -70,6 +82,7 @@ interface ProfileGateScreenProps {
   loadingProfiles: boolean;
   initialManageMode?: boolean;
   backdropUrl?: string | null;
+  backdropUrls?: string[];
   userEmail: string;
   isOwner: boolean;
   onSelectProfile: (profile: UserProfile) => void;
@@ -125,14 +138,14 @@ function ProfileToggleSwitch({
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-white ${
+      className={`apple-glass-interactive relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border focus-visible:outline-2 focus-visible:outline-white ${
         checked
           ? 'border-[#e50914] bg-[#e50914]'
           : 'border-white/15 bg-white/15'
       }`}
     >
       <span
-        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-md transition-transform ${
+        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200 ${
           checked ? 'translate-x-6' : 'translate-x-1'
         }`}
       />
@@ -145,6 +158,7 @@ export function ProfileGateScreen({
   loadingProfiles,
   initialManageMode = false,
   backdropUrl,
+  backdropUrls,
   userEmail,
   isOwner,
   onSelectProfile,
@@ -158,6 +172,29 @@ export function ProfileGateScreen({
   const [editorView, setEditorView] = useState<'manage' | 'avatar'>('manage');
   const [editingProfile, setEditingProfile] = useState<UserProfile | null>(null);
 
+  // Sharp backdrop carousel state
+  const carouselBackdrops = useMemo(() => {
+    const list = (backdropUrls ?? []).filter((url): url is string => Boolean(url));
+    if (list.length > 0) return list;
+    return backdropUrl ? [backdropUrl] : [];
+  }, [backdropUrls, backdropUrl]);
+
+  const [carouselIndex, setCarouselIndex] = useState<number>(0);
+
+  useEffect(() => {
+    setCarouselIndex(0);
+  }, [carouselBackdrops.length]);
+
+  useEffect(() => {
+    if (carouselBackdrops.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setCarouselIndex((prev) => nextCarouselIndex(prev, carouselBackdrops.length));
+    }, 6500);
+    return () => window.clearInterval(timer);
+  }, [carouselBackdrops.length]);
+
+  const activeBackdropUrl = carouselBackdrops[carouselIndex] ?? null;
+
   // Manage Profile form state
   const [nameInput, setNameInput] = useState<string>('');
   const [avatarId, setAvatarId] = useState<string>(DEFAULT_AVATAR_ID);
@@ -166,13 +203,18 @@ export function ProfileGateScreen({
   const [isLocked, setIsLocked] = useState<boolean>(false);
   const [existingPinHash, setExistingPinHash] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState<string>('');
-  const [editingPinOpen, setEditingPinOpen] = useState<boolean>(false);
   const [displayLanguage, setDisplayLanguage] = useState<string>('pt-BR');
   const [subtitleLanguage, setSubtitleLanguage] = useState<string>('pt-BR');
   const [autoplayNextEpisode, setAutoplayNextEpisode] = useState<boolean>(true);
   const [autoplayPreviews, setAutoplayPreviews] = useState<boolean>(true);
   const [autoSkipIntro, setAutoSkipIntro] = useState<boolean>(false);
   const [dataUsage, setDataUsage] = useState<ProfileDataUsageTier>('high');
+
+  // Turn on Profile Lock / Change PIN segmented modal state
+  const [pinModalOpen, setPinModalOpen] = useState<boolean>(false);
+  const [modalPinValue, setModalPinValue] = useState<string>('');
+  const [modalPinFocused, setModalPinFocused] = useState<boolean>(true);
+  const modalPinInputRef = useRef<HTMLInputElement>(null);
 
   const [languagePickerKind, setLanguagePickerKind] = useState<
     'display' | 'subtitle' | null
@@ -184,17 +226,48 @@ export function ProfileGateScreen({
   const [searchGroups, setSearchGroups] = useState<TmdbAvatarGroup[]>([]);
   const [searchingTmdb, setSearchingTmdb] = useState<boolean>(false);
 
-  // PIN unlock prompt state when selecting a locked profile
+  // Fullscreen Enter PIN prompt state when selecting a locked profile
   const [pinPromptProfile, setPinPromptProfile] = useState<UserProfile | null>(
     null
   );
   const [unlockPinValue, setUnlockPinValue] = useState<string>('');
+  const [unlockPinFocused, setUnlockPinFocused] = useState<boolean>(true);
   const [unlockPinError, setUnlockPinError] = useState<string | null>(null);
   const [verifyingPin, setVerifyingPin] = useState<boolean>(false);
+  const [pinBorderComplete, setPinBorderComplete] = useState<boolean>(false);
+  const [pinShakeKey, setPinShakeKey] = useState<number>(0);
+  const unlockPinInputRef = useRef<HTMLInputElement>(null);
+  const pinVerifyTimerRef = useRef<number | null>(null);
 
   const [saving, setSaving] = useState<boolean>(false);
   const [deleting, setDeleting] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pinVerifyTimerRef.current !== null) {
+        window.clearTimeout(pinVerifyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pinPromptProfile) {
+      const t = window.setTimeout(() => {
+        unlockPinInputRef.current?.focus();
+      }, 80);
+      return () => window.clearTimeout(t);
+    }
+  }, [pinPromptProfile]);
+
+  useEffect(() => {
+    if (pinModalOpen) {
+      const t = window.setTimeout(() => {
+        modalPinInputRef.current?.focus();
+      }, 80);
+      return () => window.clearTimeout(t);
+    }
+  }, [pinModalOpen]);
 
   const openCreateEditor = () => {
     setEditingProfile(null);
@@ -208,7 +281,8 @@ export function ProfileGateScreen({
     setIsLocked(false);
     setExistingPinHash(null);
     setPinInput('');
-    setEditingPinOpen(false);
+    setPinModalOpen(false);
+    setModalPinValue('');
     setDisplayLanguage('pt-BR');
     setSubtitleLanguage('pt-BR');
     setAutoplayNextEpisode(true);
@@ -234,7 +308,8 @@ export function ProfileGateScreen({
     setIsLocked(resolved.isLocked);
     setExistingPinHash(resolved.pinHash);
     setPinInput('');
-    setEditingPinOpen(false);
+    setPinModalOpen(false);
+    setModalPinValue('');
     setDisplayLanguage(resolved.displayLanguage);
     setSubtitleLanguage(resolved.subtitleLanguage);
     setAutoplayNextEpisode(resolved.autoplayNextEpisode);
@@ -251,16 +326,39 @@ export function ProfileGateScreen({
   };
 
   const handleToggleLock = (nextLocked: boolean) => {
-    setIsLocked(nextLocked);
     setFormError(null);
     if (nextLocked) {
-      if (!existingPinHash) {
-        setEditingPinOpen(true);
+      setIsLocked(true);
+      if (!existingPinHash && pinInput.length < PROFILE_PIN_LENGTH) {
+        setModalPinValue('');
+        setModalPinFocused(true);
+        setPinModalOpen(true);
       }
     } else {
-      setEditingPinOpen(false);
+      setIsLocked(false);
+      setPinModalOpen(false);
+      setModalPinValue('');
       setPinInput('');
     }
+  };
+
+  const handleClosePinSetupModal = () => {
+    setPinModalOpen(false);
+    setModalPinValue('');
+    if (!existingPinHash && !isValidProfilePin(pinInput)) {
+      setIsLocked(false);
+    }
+  };
+
+  const handleSavePinSetupModal = (event: FormEvent) => {
+    event.preventDefault();
+    const clean = sanitizePinDigits(modalPinValue);
+    if (!isValidProfilePin(clean)) return;
+    setPinInput(clean);
+    setIsLocked(true);
+    setPinModalOpen(false);
+    setModalPinValue('');
+    setFormError(null);
   };
 
   const handleTmdbCharacterSearch = async (event: FormEvent) => {
@@ -302,7 +400,8 @@ export function ProfileGateScreen({
       } else if (existingPinHash) {
         finalPinHash = existingPinHash;
       } else {
-        setEditingPinOpen(true);
+        setModalPinValue('');
+        setPinModalOpen(true);
         setFormError('Defina um PIN de 4 dígitos para bloquear o perfil.');
         return;
       }
@@ -362,65 +461,132 @@ export function ProfileGateScreen({
     }
     const resolved = resolveProfileSettings(profile);
     if (resolved.isLocked && resolved.pinHash) {
+      if (pinVerifyTimerRef.current !== null) {
+        window.clearTimeout(pinVerifyTimerRef.current);
+        pinVerifyTimerRef.current = null;
+      }
       setPinPromptProfile(profile);
       setUnlockPinValue('');
       setUnlockPinError(null);
+      setPinBorderComplete(false);
+      setVerifyingPin(false);
+      setUnlockPinFocused(true);
       return;
     }
     onSelectProfile(profile);
   };
 
-  const handleVerifyUnlockPin = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!pinPromptProfile) return;
-    if (!isValidProfilePin(unlockPinValue)) {
-      setUnlockPinError('Digite os 4 dígitos do PIN.');
-      return;
-    }
+  const executeUnlockVerification = async (
+    targetProfile: UserProfile,
+    pinDigits: string
+  ) => {
     setVerifyingPin(true);
     setUnlockPinError(null);
     try {
-      const ok = await verifyProfilePin(
-        unlockPinValue,
-        pinPromptProfile.pinHash
-      );
+      const ok = await verifyProfilePin(pinDigits, targetProfile.pinHash);
       if (ok) {
-        const unlocked = pinPromptProfile;
         setPinPromptProfile(null);
         setUnlockPinValue('');
-        onSelectProfile(unlocked);
+        setPinBorderComplete(false);
+        onSelectProfile(targetProfile);
       } else {
         setUnlockPinError('PIN incorreto. Tente novamente.');
+        setPinShakeKey((k) => k + 1);
+        setPinBorderComplete(false);
+        setUnlockPinValue('');
+        window.setTimeout(() => {
+          unlockPinInputRef.current?.focus();
+        }, 40);
       }
     } finally {
       setVerifyingPin(false);
     }
   };
 
+  const handleUnlockPinInputChange = (raw: string) => {
+    if (!pinPromptProfile || verifyingPin) return;
+    const nextPin = sanitizePinDigits(raw);
+    const shouldAnimateBorder = shouldTriggerPinCompletionAnimation(
+      unlockPinValue,
+      nextPin
+    );
+    setUnlockPinValue(nextPin);
+    if (unlockPinError) setUnlockPinError(null);
+
+    if (shouldAnimateBorder) {
+      setPinBorderComplete(true);
+      const lockedProfile = pinPromptProfile;
+      if (pinVerifyTimerRef.current !== null) {
+        window.clearTimeout(pinVerifyTimerRef.current);
+      }
+      pinVerifyTimerRef.current = window.setTimeout(() => {
+        pinVerifyTimerRef.current = null;
+        void executeUnlockVerification(lockedProfile, nextPin);
+      }, 420);
+    } else if (nextPin.length < PROFILE_PIN_LENGTH && pinBorderComplete) {
+      setPinBorderComplete(false);
+    }
+  };
+
+  const handleExitPinPrompt = () => {
+    if (pinVerifyTimerRef.current !== null) {
+      window.clearTimeout(pinVerifyTimerRef.current);
+      pinVerifyTimerRef.current = null;
+    }
+    setPinPromptProfile(null);
+    setUnlockPinValue('');
+    setUnlockPinError(null);
+    setPinBorderComplete(false);
+    setVerifyingPin(false);
+  };
+
   const canAddMore = profiles.length < MAX_PROFILES_PER_ACCOUNT;
   const hasActiveSearchResults = tmdbSearchOpen && searchGroups.length > 0;
+  const unlockCells = getPinCellStates(unlockPinValue, {
+    focused: unlockPinFocused,
+    hasError: Boolean(unlockPinError),
+  });
+  const setupCells = getPinCellStates(modalPinValue, {
+    focused: modalPinFocused,
+  });
 
   return (
-    <div className="relative flex min-h-screen flex-col justify-between overflow-hidden bg-[#050507] text-[#f5f5f7]">
-      {/* Atmospheric backdrop */}
-      {backdropUrl && !editorOpen && (
-        <img
-          src={backdropUrl}
-          alt=""
+    <div
+      data-testid="profile-gate-screen"
+      className="relative flex min-h-screen flex-col justify-between overflow-hidden bg-[#060608] text-[#f5f5f7]"
+    >
+      {/* Sharp Rotating Movie & Series Backdrop Carousel */}
+      {!editorOpen && (
+        <div
+          {...PROTECTED_CONTAINER_PROPS}
           aria-hidden="true"
-          referrerPolicy="no-referrer"
-          className="pointer-events-none absolute inset-0 h-full w-full scale-105 object-cover object-center opacity-35 grayscale contrast-110 select-none"
-        />
+          data-testid="profile-gate-backdrop-carousel"
+          className="pointer-events-none fixed inset-0 overflow-hidden"
+        >
+          <AnimatePresence mode="sync">
+            {activeBackdropUrl && (
+              <motion.div
+                key={activeBackdropUrl}
+                initial={{ opacity: 0, scale: 1.03 }}
+                animate={{ opacity: 0.72, scale: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 1.05, ease: [0.22, 1, 0.36, 1] }}
+                className="pointer-events-none absolute inset-0 select-none"
+              >
+                <img
+                  {...PROTECTED_IMAGE_PROPS}
+                  src={activeBackdropUrl}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="pointer-events-none h-full w-full select-none object-cover object-center"
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(0,0,0,0.22)_0%,rgba(0,0,0,0.72)_100%)]" />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-black/35 to-[#050507]/88" />
+        </div>
       )}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_85%_45%_at_50%_0%,rgba(153,27,27,0.34),transparent_72%)]"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/45 via-[#050507]/75 to-[#050507]"
-      />
-      <SnowfallOverlay density={46} />
 
       {/* Top bar */}
       <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 px-5 py-5 sm:px-8">
@@ -436,16 +602,25 @@ export function ProfileGateScreen({
                 }
               }}
               aria-label="Voltar"
-              className="inline-flex h-9 items-center gap-2 rounded-full border border-white/15 bg-black/45 px-3.5 text-xs font-medium text-white backdrop-blur-md transition-colors hover:bg-white/15"
+              className="apple-glass-interactive inline-flex h-9 items-center gap-2 rounded-full border border-white/15 bg-black/45 px-3.5 text-xs font-medium text-white backdrop-blur-md hover:bg-white/15"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Voltar</span>
+            </button>
+          ) : pinPromptProfile ? (
+            <button
+              type="button"
+              data-testid="pin-prompt-back-btn"
+              onClick={handleExitPinPrompt}
+              aria-label="Voltar para perfis"
+              className="apple-glass-interactive inline-flex h-9 items-center gap-2 rounded-full border border-white/20 bg-black/45 px-3.5 text-xs font-medium text-white backdrop-blur-md hover:bg-white/15"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               <span>Voltar</span>
             </button>
           ) : (
             <div
-              onContextMenu={(e) => e.preventDefault()}
-              onDragStart={(e) => e.preventDefault()}
-              style={{ WebkitTouchCallout: 'none', userSelect: 'none' }}
+              {...PROTECTED_CONTAINER_PROPS}
               className="flex select-none items-center gap-2"
             >
               <ProtectedBrandLogo
@@ -459,36 +634,204 @@ export function ProfileGateScreen({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          {isOwner && !editorOpen && (
+        {!pinPromptProfile && (
+          <div className="flex items-center gap-2">
+            {isOwner && !editorOpen && (
+              <button
+                type="button"
+                onClick={onOpenOwnerUsers}
+                className="apple-glass-interactive inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/25 bg-black/45 px-3.5 text-xs font-medium text-white backdrop-blur-md hover:bg-white/15"
+              >
+                <Shield className="h-3.5 w-3.5 text-[#70b5ff]" aria-hidden="true" />
+                <span>Usuários autorizados</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={onOpenOwnerUsers}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/25 bg-black/45 px-3.5 text-xs font-medium text-white backdrop-blur-md transition-colors hover:bg-white/15 whitespace-nowrap shrink-0"
+              onClick={onSignOut}
+              title={`Sair (${userEmail})`}
+              className="apple-glass-interactive inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/20 bg-black/45 px-3.5 text-xs font-medium text-[#d1d1d6] backdrop-blur-md hover:bg-white/15 hover:text-white"
             >
-              <Shield className="h-3.5 w-3.5 text-[#70b5ff]" aria-hidden="true" />
-              <span>Usuários autorizados</span>
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Sair</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onSignOut}
-            title={`Sair (${userEmail})`}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-black/45 px-3.5 text-xs font-medium text-[#d1d1d6] backdrop-blur-md transition-colors hover:bg-white/15 hover:text-white whitespace-nowrap shrink-0"
-          >
-            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Sair</span>
-          </button>
-        </div>
+          </div>
+        )}
       </header>
 
-      {/* Main Content: Either Profile Gate Grid OR Fullscreen Manage Profile / Choose Avatar */}
-      {!editorOpen ? (
+      {/* Main Content */}
+      {!editorOpen && pinPromptProfile ? (
+        /* Fullscreen Enter PIN Prompt View */
+        <main className="relative z-10 mx-auto flex w-full max-w-lg flex-1 flex-col items-center justify-center px-5 pb-12 pt-4">
+          <motion.div
+            key={pinPromptProfile.id}
+            initial={{ opacity: 0, y: 14, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+            className="flex w-full flex-col items-center text-center"
+          >
+            {/* Rounded-square avatar frame with smooth animated white SVG perimeter border & circular lock badge */}
+            <div className="relative h-28 w-28 sm:h-32 sm:w-32">
+              <div className="h-full w-full overflow-hidden rounded-[24px] bg-black/35 p-2.5 shadow-[0_18px_44px_rgba(0,0,0,0.65)] backdrop-blur-md">
+                <div className="h-full w-full overflow-hidden rounded-full">
+                  <ProfileAvatarVisual
+                    avatarId={pinPromptProfile.avatarId}
+                    avatarUrl={pinPromptProfile.avatarUrl}
+                    name={pinPromptProfile.name}
+                    isKids={pinPromptProfile.isKids}
+                  />
+                </div>
+              </div>
+
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 120 120"
+                className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+              >
+                <rect
+                  x="2"
+                  y="2"
+                  width="116"
+                  height="116"
+                  rx="24"
+                  ry="24"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.22)"
+                  strokeWidth="2.5"
+                />
+                <motion.rect
+                  data-testid="pin-avatar-border-anim"
+                  x="2"
+                  y="2"
+                  width="116"
+                  height="116"
+                  rx="24"
+                  ry="24"
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeWidth="4.2"
+                  strokeLinecap="round"
+                  initial={false}
+                  animate={{
+                    pathLength: pinBorderComplete ? 1 : 0,
+                    opacity: pinBorderComplete ? 1 : 0,
+                  }}
+                  transition={{
+                    pathLength: { duration: 0.38, ease: [0.22, 1, 0.36, 1] },
+                    opacity: { duration: 0.14 },
+                  }}
+                  style={{
+                    filter: 'drop-shadow(0 0 8px rgba(255,255,255,0.48))',
+                  }}
+                />
+              </svg>
+
+              {shouldShowProfileLockBadge('pin-prompt', true) && (
+                <span
+                  aria-label="Perfil bloqueado"
+                  className="absolute -bottom-1.5 -right-1.5 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/30 bg-[#0d0e12] text-white shadow-lg"
+                >
+                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+              )}
+            </div>
+
+            <p className="mt-4 text-base font-medium text-white/95">
+              {pinPromptProfile.name}
+            </p>
+
+            <h1
+              className="mt-4 font-display text-2xl font-bold tracking-tight text-white drop-shadow-[0_2px_16px_rgba(0,0,0,0.7)] sm:text-[32px]"
+              style={{ textWrap: 'balance' }}
+            >
+              Digite seu PIN para acessar este perfil.
+            </h1>
+
+            <p className="mt-2.5 text-sm text-white/55">
+              O bloqueio de perfil está ativado.
+            </p>
+
+            {/* Interactive 4-box PIN input */}
+            <div
+              key={pinShakeKey}
+              onClick={() => unlockPinInputRef.current?.focus()}
+              className={`relative mt-8 cursor-text ${
+                pinShakeKey > 0 ? 'animate-pin-shake' : ''
+              }`}
+            >
+              <input
+                ref={unlockPinInputRef}
+                data-testid="pin-unlock-hidden-input"
+                type="tel"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="one-time-code"
+                autoFocus
+                maxLength={PROFILE_PIN_LENGTH}
+                aria-label={`Digite o PIN de 4 dígitos para ${pinPromptProfile.name}`}
+                value={unlockPinValue}
+                onFocus={() => setUnlockPinFocused(true)}
+                onBlur={() => setUnlockPinFocused(false)}
+                onChange={(e) => handleUnlockPinInputChange(e.target.value)}
+                className="absolute inset-0 z-10 h-full w-full cursor-text opacity-0"
+              />
+
+              <div className="flex items-center justify-center gap-3 sm:gap-3.5">
+                {unlockCells.map((cell) => (
+                  <div
+                    key={cell.index}
+                    data-testid={`pin-unlock-cell-${cell.index}`}
+                    aria-hidden="true"
+                    className={`relative flex h-[68px] w-[58px] items-center justify-center rounded-2xl backdrop-blur-md transition-all duration-200 sm:h-[76px] sm:w-[66px] ${
+                      cell.hasError
+                        ? 'border-2 border-red-500/85 bg-red-500/12'
+                        : cell.isActive
+                          ? 'border-2 border-white bg-black/55 shadow-[0_0_0_3px_rgba(255,255,255,0.08)]'
+                          : 'border border-white/20 bg-black/45'
+                    }`}
+                  >
+                    {cell.filled ? (
+                      <motion.span
+                        initial={{ scale: 0.4, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        transition={{ type: 'spring', stiffness: 520, damping: 26 }}
+                        className="h-3 w-3 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.45)]"
+                      />
+                    ) : (
+                      cell.isActive && (
+                        <span className="absolute bottom-3.5 h-[2px] w-5 rounded-full bg-white/55" />
+                      )
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {unlockPinError && (
+              <p
+                role="alert"
+                data-testid="pin-unlock-error"
+                className="mt-4 text-xs font-medium text-red-400"
+              >
+                {unlockPinError}
+              </p>
+            )}
+
+            {verifyingPin && (
+              <p className="mt-4 inline-flex items-center gap-2 text-xs text-white/70">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <span>Verificando PIN...</span>
+              </p>
+            )}
+          </motion.div>
+        </main>
+      ) : !editorOpen ? (
+        /* Select / Manage Profiles Rounded-Square Grid */
         <main className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center px-5 py-6">
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ type: 'spring', stiffness: 300, damping: 28 }}
             className="flex w-full flex-col items-center text-center"
           >
             <h1
@@ -505,36 +848,38 @@ export function ProfileGateScreen({
               </div>
             ) : (
               <div className="mt-10 flex flex-wrap items-start justify-center gap-6 sm:gap-8">
-                {profiles.map((profile) => {
-                  const locked = resolveProfileSettings(profile).isLocked;
-                  return (
-                    <button
-                      key={profile.id}
-                      type="button"
-                      onClick={() => handleProfileClick(profile)}
-                      aria-label={
-                        isManaging
-                          ? `Editar perfil ${profile.name}`
-                          : `Entrar no perfil ${profile.name}`
-                      }
-                      className="group flex flex-col items-center gap-3 focus-visible:outline-none"
-                    >
+                {profiles.map((profile) => (
+                  <button
+                    key={profile.id}
+                    type="button"
+                    data-testid={`profile-tile-${profile.id}`}
+                    onClick={() => handleProfileClick(profile)}
+                    aria-label={
+                      isManaging
+                        ? `Editar perfil ${profile.name}`
+                        : `Entrar no perfil ${profile.name}`
+                    }
+                    className="apple-glass-card group flex flex-col items-center gap-3 focus-visible:outline-none"
+                  >
+                    <div className="relative h-28 w-28 sm:h-32 sm:w-32">
                       <div
-                        className={`relative h-28 w-28 overflow-hidden rounded-full border-2 shadow-[0_14px_34px_rgba(0,0,0,0.55)] transition-all duration-200 sm:h-36 sm:w-36 ${
+                        className={`relative h-full w-full overflow-hidden rounded-[22px] border bg-black/30 p-2.5 shadow-[0_16px_38px_rgba(0,0,0,0.58)] backdrop-blur-md transition-all duration-200 ${
                           isManaging
-                            ? 'border-white/70 group-hover:border-white group-hover:scale-[1.03]'
-                            : 'border-white/25 group-hover:border-white group-hover:scale-[1.04] group-focus-visible:border-[#e50914]'
+                            ? 'border-white/55 group-hover:border-white'
+                            : 'border-white/25 group-hover:border-white/90 group-focus-visible:border-[#e50914]'
                         }`}
                       >
-                        <ProfileAvatarVisual
-                          avatarId={profile.avatarId}
-                          avatarUrl={profile.avatarUrl}
-                          name={profile.name}
-                          isKids={profile.isKids}
-                        />
+                        <div className="h-full w-full overflow-hidden rounded-full">
+                          <ProfileAvatarVisual
+                            avatarId={profile.avatarId}
+                            avatarUrl={profile.avatarUrl}
+                            name={profile.name}
+                            isKids={profile.isKids}
+                          />
+                        </div>
 
                         {isManaging && (
-                          <div className="absolute inset-0 flex items-center justify-center bg-black/45 backdrop-blur-[1px] transition-colors group-hover:bg-black/55">
+                          <div className="absolute inset-0 flex items-center justify-center rounded-[22px] bg-black/45 backdrop-blur-[1px] transition-colors group-hover:bg-black/55">
                             <Pencil
                               className="h-7 w-7 text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]"
                               aria-hidden="true"
@@ -542,34 +887,23 @@ export function ProfileGateScreen({
                           </div>
                         )}
                       </div>
+                    </div>
 
-                      <div className="flex flex-col items-center gap-1.5">
-                        <span className="max-w-[136px] truncate text-sm font-medium text-[#d1d1d6] transition-colors group-hover:text-white sm:text-base">
-                          {profile.name}
-                        </span>
-                        {locked && (
-                          <span
-                            aria-label="Perfil protegido por PIN"
-                            title="Perfil protegido por PIN"
-                            className="inline-flex items-center justify-center text-[#a1a1aa] transition-colors group-hover:text-white"
-                          >
-                            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
+                    <span className="max-w-[136px] truncate text-sm font-medium text-[#d1d1d6] transition-colors group-hover:text-white sm:text-base">
+                      {profile.name}
+                    </span>
+                  </button>
+                ))}
 
                 {canAddMore && (
                   <button
                     type="button"
                     onClick={openCreateEditor}
                     aria-label="Adicionar perfil"
-                    className="group flex flex-col items-center gap-3 focus-visible:outline-none"
+                    className="apple-glass-card group flex flex-col items-center gap-3 focus-visible:outline-none"
                   >
-                    <div className="flex h-28 w-28 items-center justify-center rounded-full border border-white/20 bg-white/[0.04] text-white/70 shadow-[0_14px_34px_rgba(0,0,0,0.45)] backdrop-blur-md transition-all duration-200 group-hover:scale-[1.03] group-hover:border-white/50 group-hover:bg-white/[0.1] group-hover:text-white group-focus-visible:border-[#e50914] sm:h-36 sm:w-36">
-                      <Plus className="h-10 w-10 stroke-[1.5]" aria-hidden="true" />
+                    <div className="flex h-28 w-28 items-center justify-center rounded-[22px] border border-white/20 bg-black/30 text-white/75 shadow-[0_14px_34px_rgba(0,0,0,0.45)] backdrop-blur-md transition-all duration-200 group-hover:border-white/60 group-hover:bg-white/[0.1] group-hover:text-white group-focus-visible:border-[#e50914] sm:h-32 sm:w-32">
+                      <Plus className="h-9 w-9 stroke-[1.5]" aria-hidden="true" />
                     </div>
                     <span className="text-sm font-medium text-[#98989d] transition-colors group-hover:text-white sm:text-base">
                       Adicionar perfil
@@ -582,8 +916,9 @@ export function ProfileGateScreen({
             {!loadingProfiles && (
               <button
                 type="button"
+                data-testid="toggle-manage-profiles-btn"
                 onClick={() => setIsManaging((prev) => !prev)}
-                className="mt-14 inline-flex h-11 items-center justify-center gap-2 rounded-full border border-white/40 bg-black/45 px-7 text-sm font-medium text-white shadow-[0_8px_24px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-md transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-white"
+                className="apple-glass-interactive mt-12 inline-flex h-11 items-center justify-center gap-2 rounded-full border border-white/40 bg-black/40 px-7 text-sm font-medium text-white shadow-[0_8px_24px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-md hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-white"
               >
                 {isManaging ? (
                   <>
@@ -601,28 +936,31 @@ export function ProfileGateScreen({
           </motion.div>
         </main>
       ) : editorView === 'manage' ? (
+        /* Fullscreen Manage Profile Editor */
         <main className="relative z-10 mx-auto w-full max-w-lg flex-1 px-4 pb-12 pt-2 sm:px-6">
           <form onSubmit={handleSubmit} className="space-y-6">
             <h1 className="text-center font-display text-2xl font-bold tracking-tight text-white">
               {editingProfile ? 'Gerenciar Perfil' : 'Novo Perfil'}
             </h1>
 
-            {/* Centered Circular Avatar with Floating Pencil Edit Button */}
+            {/* Centered Rounded-Square Avatar with Floating Pencil Edit Button */}
             <div className="flex justify-center">
               <div className="relative">
-                <div className="h-28 w-28 overflow-hidden rounded-full border-2 border-white/25 shadow-[0_14px_38px_rgba(0,0,0,0.65)] sm:h-32 sm:w-32">
-                  <ProfileAvatarVisual
-                    avatarId={avatarId}
-                    avatarUrl={avatarUrl}
-                    name={nameInput || 'Perfil'}
-                    isKids={isKids}
-                  />
+                <div className="h-28 w-28 overflow-hidden rounded-[24px] border-2 border-white/25 bg-black/35 p-2 shadow-[0_14px_38px_rgba(0,0,0,0.65)] sm:h-32 sm:w-32">
+                  <div className="h-full w-full overflow-hidden rounded-full">
+                    <ProfileAvatarVisual
+                      avatarId={avatarId}
+                      avatarUrl={avatarUrl}
+                      name={nameInput || 'Perfil'}
+                      isKids={isKids}
+                    />
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setEditorView('avatar')}
                   aria-label="Escolher um avatar"
-                  className="absolute -bottom-1 -right-1 inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-[#14151b]/95 text-white shadow-lg transition-transform hover:scale-105 hover:bg-[#1e2029]"
+                  className="apple-glass-interactive absolute -bottom-1.5 -right-1.5 inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-[#14151b]/95 text-white shadow-lg hover:bg-[#1e2029]"
                 >
                   <Pencil className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -667,7 +1005,7 @@ export function ProfileGateScreen({
               </h2>
 
               <div className="space-y-2.5">
-                {/* Lock Profile + Inline PIN Box */}
+                {/* Lock Profile + Segmented Modal Trigger */}
                 <div className="rounded-xl border border-white/[0.08] bg-[#14151b]/90 px-4 py-3.5">
                   <div className="flex items-center justify-between gap-4">
                     <div className="min-w-0">
@@ -686,45 +1024,27 @@ export function ProfileGateScreen({
                   </div>
 
                   {isLocked && (
-                    <div className="mt-3 border-t border-white/[0.08] pt-3">
-                      {existingPinHash && !editingPinOpen ? (
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="inline-flex items-center gap-1.5 text-emerald-400">
-                            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>PIN de 4 dígitos ativo</span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setEditingPinOpen(true)}
-                            className="font-medium text-white/80 underline-offset-2 hover:text-white hover:underline"
-                          >
-                            Alterar PIN
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex items-center justify-between gap-3">
-                          <label
-                            htmlFor="profile-pin-input"
-                            className="text-xs text-[#d1d5db]"
-                          >
-                            Novo PIN (4 dígitos):
-                          </label>
-                          <input
-                            id="profile-pin-input"
-                            type="password"
-                            inputMode="numeric"
-                            maxLength={4}
-                            value={pinInput}
-                            onChange={(e) =>
-                              setPinInput(
-                                e.target.value.replace(/\D/g, '').slice(0, 4)
-                              )
-                            }
-                            placeholder="0000"
-                            className="h-9 w-28 rounded-lg border border-white/15 bg-black/50 px-3 text-center font-mono text-sm tracking-[0.35em] text-white focus:border-[#e50914] focus:outline-none"
-                          />
-                        </div>
-                      )}
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.08] pt-3 text-xs">
+                      <span className="inline-flex items-center gap-1.5 text-emerald-400">
+                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>
+                          {isValidProfilePin(pinInput)
+                            ? 'Novo PIN de 4 dígitos definido'
+                            : 'PIN de 4 dígitos ativo'}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="open-change-pin-modal-btn"
+                        onClick={() => {
+                          setModalPinValue('');
+                          setModalPinFocused(true);
+                          setPinModalOpen(true);
+                        }}
+                        className="font-medium text-white/85 underline-offset-2 hover:text-white hover:underline"
+                      >
+                        Alterar PIN
+                      </button>
                     </div>
                   )}
                 </div>
@@ -733,7 +1053,7 @@ export function ProfileGateScreen({
                 <button
                   type="button"
                   onClick={() => setLanguagePickerKind('display')}
-                  className="flex w-full items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#14151b]/90 px-4 py-4 text-left transition-colors hover:bg-[#1a1c24]"
+                  className="apple-glass-interactive flex w-full items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#14151b]/90 px-4 py-4 text-left hover:bg-[#1a1c24]"
                 >
                   <span className="text-sm font-semibold text-white">
                     Idioma de Exibição
@@ -748,7 +1068,7 @@ export function ProfileGateScreen({
                 <button
                   type="button"
                   onClick={() => setLanguagePickerKind('subtitle')}
-                  className="flex w-full items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#14151b]/90 px-4 py-4 text-left transition-colors hover:bg-[#1a1c24]"
+                  className="apple-glass-interactive flex w-full items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#14151b]/90 px-4 py-4 text-left hover:bg-[#1a1c24]"
                 >
                   <span className="text-sm font-semibold text-white">
                     Idioma das Legendas
@@ -818,7 +1138,7 @@ export function ProfileGateScreen({
                       Perfil Infantil (Kids)
                     </p>
                     <p className="mt-0.5 text-xs text-[#9ca3af]">
-                      Exibe o selo Kids no avatar deste perfil.
+                      Exibe o selo Kids no avatar deste perfil e filtra o catálogo para títulos infantis.
                     </p>
                   </div>
                   <ProfileToggleSwitch
@@ -846,7 +1166,7 @@ export function ProfileGateScreen({
                       role="radio"
                       aria-checked={selected}
                       onClick={() => setDataUsage(opt.value)}
-                      className={`flex w-full items-center justify-between gap-4 rounded-xl border px-4 py-3.5 text-left transition-colors ${
+                      className={`apple-glass-interactive flex w-full items-center justify-between gap-4 rounded-xl border px-4 py-3.5 text-left ${
                         selected
                           ? 'border-white/20 bg-[#191a22]'
                           : 'border-white/[0.08] bg-[#14151b]/90 hover:bg-[#1a1c24]'
@@ -894,7 +1214,7 @@ export function ProfileGateScreen({
                 <button
                   type="submit"
                   disabled={saving || deleting}
-                  className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-white px-8 text-sm font-semibold text-[#0b0c10] shadow-lg transition-colors hover:bg-white/90 disabled:opacity-60"
+                  className="apple-glass-interactive inline-flex h-11 items-center justify-center gap-2 rounded-full bg-white px-8 text-sm font-semibold text-[#0b0c10] shadow-lg hover:bg-white/90 disabled:opacity-60"
                 >
                   {saving && <Loader2 className="h-4 w-4 animate-spin" />}
                   <span>Concluir</span>
@@ -903,7 +1223,7 @@ export function ProfileGateScreen({
                   type="button"
                   disabled={saving || deleting}
                   onClick={() => setEditorOpen(false)}
-                  className="inline-flex h-11 items-center rounded-full border border-white/15 bg-white/[0.06] px-5 text-xs font-medium text-[#d1d1d6] hover:bg-white/[0.12]"
+                  className="apple-glass-interactive inline-flex h-11 items-center rounded-full border border-white/15 bg-white/[0.06] px-5 text-xs font-medium text-[#d1d1d6] hover:bg-white/[0.12]"
                 >
                   Cancelar
                 </button>
@@ -914,7 +1234,7 @@ export function ProfileGateScreen({
                   type="button"
                   disabled={deleting || saving}
                   onClick={handleDelete}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-full border border-red-500/30 bg-red-500/10 px-4 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-50"
+                  className="apple-glass-interactive inline-flex h-10 items-center gap-1.5 rounded-full border border-red-500/30 bg-red-500/10 px-4 text-xs font-medium text-red-300 hover:bg-red-500/20 disabled:opacity-50"
                 >
                   {deleting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -937,7 +1257,6 @@ export function ProfileGateScreen({
 
             {!hasActiveSearchResults ? (
               <>
-                {/* Clássicos REFLIX (10 local mascots) */}
                 <section className="space-y-3" data-testid="avatar-group-classics">
                   <h2 className="text-xs font-semibold text-[#d1d5db]">
                     Clássicos REFLIX
@@ -956,7 +1275,7 @@ export function ProfileGateScreen({
                           aria-label={opt.label}
                           title={opt.label}
                           aria-pressed={selected}
-                          className={`relative aspect-square overflow-hidden rounded-full transition-transform hover:scale-[1.05] ${
+                          className={`apple-glass-card relative aspect-square overflow-hidden rounded-full ${
                             selected
                               ? 'ring-2 ring-[#e50914] ring-offset-2 ring-offset-[#050507]'
                               : 'ring-1 ring-white/15 opacity-90 hover:opacity-100'
@@ -969,7 +1288,6 @@ export function ProfileGateScreen({
                   </div>
                 </section>
 
-                {/* 8 Official Local Franchise Character Packs (85 avatars) */}
                 {FRANCHISE_AVATAR_GROUPS.map((group) => (
                   <section
                     key={group.id}
@@ -993,7 +1311,7 @@ export function ProfileGateScreen({
                             aria-label={opt.label}
                             title={opt.label}
                             aria-pressed={selected}
-                            className={`relative aspect-square overflow-hidden rounded-full transition-transform hover:scale-[1.05] ${
+                            className={`apple-glass-card relative aspect-square overflow-hidden rounded-full ${
                               selected
                                 ? 'ring-2 ring-[#e50914] ring-offset-2 ring-offset-[#050507]'
                                 : 'ring-1 ring-white/15 opacity-90 hover:opacity-100'
@@ -1019,19 +1337,22 @@ export function ProfileGateScreen({
                       const isContain = char.fit === 'contain';
                       return (
                         <button
+                          {...PROTECTED_CONTAINER_PROPS}
                           key={char.id}
                           type="button"
                           onClick={() => setAvatarUrl(char.imageUrl)}
                           aria-label={char.label}
                           title={char.label}
                           aria-pressed={selected}
-                          className={`relative aspect-square overflow-hidden rounded-full bg-[#12141c] transition-transform hover:scale-[1.05] ${
+                          className={`apple-glass-card relative aspect-square overflow-hidden rounded-full bg-[#12141c] ${
                             selected
                               ? 'ring-2 ring-[#e50914] ring-offset-2 ring-offset-[#050507]'
                               : 'ring-1 ring-white/15 opacity-90 hover:opacity-100'
                           }`}
                         >
                           <img
+                            {...PROTECTED_IMAGE_PROPS}
+                            style={PROTECTED_MEDIA_STYLE}
                             src={char.imageUrl}
                             alt={char.label}
                             referrerPolicy="no-referrer"
@@ -1050,7 +1371,6 @@ export function ProfileGateScreen({
               ))
             )}
 
-            {/* Browse show & movie characters */}
             <div className="space-y-4 border-t border-white/[0.08] pt-5 text-center">
               {!tmdbSearchOpen ? (
                 <button
@@ -1081,7 +1401,7 @@ export function ProfileGateScreen({
                   <button
                     type="submit"
                     disabled={searchingTmdb}
-                    className="inline-flex h-10 items-center rounded-full bg-white/15 px-4 text-xs font-medium text-white hover:bg-white/25"
+                    className="apple-glass-interactive inline-flex h-10 items-center rounded-full bg-white/15 px-4 text-xs font-medium text-white hover:bg-white/25"
                   >
                     {searchingTmdb ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1109,7 +1429,7 @@ export function ProfileGateScreen({
                 <button
                   type="button"
                   onClick={() => setEditorView('manage')}
-                  className="inline-flex h-11 min-w-[160px] items-center justify-center rounded-full bg-white px-8 text-sm font-semibold text-[#0b0c10] shadow-lg transition-colors hover:bg-white/90"
+                  className="apple-glass-interactive inline-flex h-11 min-w-[160px] items-center justify-center rounded-full bg-white px-8 text-sm font-semibold text-[#0b0c10] shadow-lg hover:bg-white/90"
                 >
                   {avatarUrl ? 'Concluir' : 'Pular'}
                 </button>
@@ -1119,9 +1439,135 @@ export function ProfileGateScreen({
         </main>
       )}
 
-      <footer className="relative z-10 px-6 pb-5 text-center text-xs text-[#98989d]">
-        Conectado como <span className="text-[#e5e7eb]">{userEmail}</span>
-      </footer>
+      {!pinPromptProfile && (
+        <footer className="relative z-10 px-6 pb-5 text-center text-xs text-[#98989d]">
+          Conectado como <span className="text-[#e5e7eb]">{userEmail}</span>
+        </footer>
+      )}
+
+      {/* Turn on Profile Lock / Change PIN Modal (Segmented Red-Border Square Boxes) */}
+      <AnimatePresence>
+        {pinModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-4 backdrop-blur-md"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) handleClosePinSetupModal();
+            }}
+          >
+            <motion.section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="turn-on-profile-lock-title"
+              data-testid="turn-on-profile-lock-modal"
+              initial={{ opacity: 0, scale: 0.94, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 6 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+              className="relative w-full max-w-[390px] rounded-[22px] border border-white/12 bg-[#0d0e12]/96 p-6 text-center shadow-[0_26px_70px_rgba(0,0,0,0.86),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl sm:p-7"
+            >
+              <button
+                type="button"
+                aria-label="Fechar"
+                onClick={handleClosePinSetupModal}
+                className="apple-glass-interactive absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-full text-white/60 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              <h2
+                id="turn-on-profile-lock-title"
+                className="font-display text-lg font-bold tracking-tight text-white"
+              >
+                {existingPinHash ? 'Alterar PIN do Perfil' : 'Ativar bloqueio de perfil'}
+              </h2>
+
+              <p className="mt-2.5 text-[13px] leading-relaxed text-white/60">
+                Perfil:{' '}
+                <strong className="font-semibold text-white">
+                  {nameInput.trim() || editingProfile?.name || 'Perfil'}
+                </strong>
+                . Digite um PIN de 4 dígitos. Ele será solicitado sempre que você alternar para este perfil.
+              </p>
+
+              <form onSubmit={handleSavePinSetupModal} className="mt-6 space-y-6">
+                <div
+                  onClick={() => modalPinInputRef.current?.focus()}
+                  className="relative mx-auto w-[228px] cursor-text"
+                >
+                  <input
+                    ref={modalPinInputRef}
+                    data-testid="turn-on-lock-pin-input"
+                    type="tel"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    maxLength={PROFILE_PIN_LENGTH}
+                    aria-label="Digite um PIN de 4 dígitos"
+                    value={modalPinValue}
+                    onFocus={() => setModalPinFocused(true)}
+                    onBlur={() => setModalPinFocused(false)}
+                    onChange={(e) => setModalPinValue(sanitizePinDigits(e.target.value))}
+                    className="absolute inset-0 z-10 h-full w-full cursor-text opacity-0"
+                  />
+
+                  <div className="grid grid-cols-4 overflow-hidden rounded-xl border border-white/15 bg-black/55">
+                    {setupCells.map((cell, idx) => (
+                      <div
+                        key={cell.index}
+                        data-testid={`setup-pin-cell-${cell.index}`}
+                        aria-hidden="true"
+                        className={`relative flex h-12 items-center justify-center transition-all duration-150 ${
+                          idx > 0 ? 'border-l border-white/15' : ''
+                        } ${
+                          cell.isActive
+                            ? 'z-10 rounded-[10px] ring-2 ring-inset ring-[#e50914] bg-white/[0.03]'
+                            : ''
+                        }`}
+                      >
+                        {cell.filled ? (
+                          <span className="h-2.5 w-2.5 rounded-full bg-white" />
+                        ) : (
+                          cell.isActive && (
+                            <span className="h-5 w-[1.5px] rounded-full bg-white/85" />
+                          )
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <button
+                    type="submit"
+                    data-testid="turn-on-lock-save-btn"
+                    disabled={modalPinValue.length < PROFILE_PIN_LENGTH}
+                    className={`apple-glass-interactive inline-flex h-11 w-full items-center justify-center rounded-full text-sm font-semibold shadow-lg transition-colors ${
+                      modalPinValue.length === PROFILE_PIN_LENGTH
+                        ? 'bg-[#e50914] text-white hover:bg-[#f6121d]'
+                        : 'bg-[#740b12] text-white/55 cursor-not-allowed'
+                    }`}
+                  >
+                    Salvar PIN
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleClosePinSetupModal}
+                    className="inline-flex h-8 items-center justify-center px-4 text-xs font-medium text-white/80 transition-colors hover:text-white"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </form>
+            </motion.section>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Display / Subtitle Language Selector Modal */}
       <AnimatePresence>
@@ -1213,85 +1659,6 @@ export function ProfileGateScreen({
                   );
                 })}
               </div>
-            </motion.section>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Locked Profile 4-Digit PIN Modal */}
-      <AnimatePresence>
-        {pinPromptProfile && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setPinPromptProfile(null);
-            }}
-          >
-            <motion.section
-              role="dialog"
-              aria-modal="true"
-              aria-label={`Desbloquear ${pinPromptProfile.name}`}
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="w-full max-w-sm rounded-3xl border border-white/15 bg-[#121318] p-6 text-center shadow-2xl"
-            >
-              <div className="mx-auto mb-3 h-16 w-16 overflow-hidden rounded-full border-2 border-white/25">
-                <ProfileAvatarVisual
-                  avatarId={pinPromptProfile.avatarId}
-                  avatarUrl={pinPromptProfile.avatarUrl}
-                  name={pinPromptProfile.name}
-                />
-              </div>
-              <h2 className="font-display text-base font-semibold text-white">
-                Perfil bloqueado: {pinPromptProfile.name}
-              </h2>
-              <p className="mt-1 text-xs text-[#9ca3af]">
-                Digite o PIN de 4 dígitos para continuar.
-              </p>
-
-              <form onSubmit={handleVerifyUnlockPin} className="mt-5 space-y-4">
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  autoFocus
-                  maxLength={4}
-                  value={unlockPinValue}
-                  onChange={(e) =>
-                    setUnlockPinValue(
-                      e.target.value.replace(/\D/g, '').slice(0, 4)
-                    )
-                  }
-                  placeholder="••••"
-                  className="h-12 w-full rounded-xl border border-white/15 bg-black/50 text-center font-mono text-xl tracking-[0.5em] text-white focus:border-[#e50914] focus:outline-none"
-                />
-
-                {unlockPinError && (
-                  <p role="alert" className="text-xs font-medium text-red-400">
-                    {unlockPinError}
-                  </p>
-                )}
-
-                <div className="flex items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setPinPromptProfile(null)}
-                    className="inline-flex h-10 items-center rounded-full border border-white/15 px-5 text-xs font-medium text-[#d1d5db] hover:bg-white/10"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={verifyingPin}
-                    className="inline-flex h-10 items-center rounded-full bg-white px-6 text-xs font-semibold text-[#0b0c10] hover:bg-white/90"
-                  >
-                    {verifyingPin ? 'Verificando...' : 'Entrar'}
-                  </button>
-                </div>
-              </form>
             </motion.section>
           </motion.div>
         )}

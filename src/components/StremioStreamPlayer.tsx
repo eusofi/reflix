@@ -4,7 +4,9 @@ import {
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
 import {
   AlertCircle,
@@ -27,6 +29,7 @@ import {
   Volume1,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type {
   MediabunnyInspectionResult,
@@ -72,6 +75,7 @@ import {
   loadPlayerPreferences,
   nextFillMode,
   nextPlaybackRate,
+  resolvePlayerPopoverLayout,
   savePlayerPreferences,
   volumePercentToGain,
   volumePercentToNativeVolume,
@@ -103,6 +107,7 @@ interface StremioStreamPlayerProps {
   autoplayNextEpisode?: boolean;
   onNextEpisode?: () => void;
   onSelectStream?: (stream: StremioStreamItem) => void;
+  onRetryStreams?: () => void;
   onOpenManageAddons?: () => void;
   onTriggerCompatHls?: () => void;
   onRequestProxyFallback?: () => void;
@@ -139,6 +144,7 @@ export function StremioStreamPlayer({
   autoplayNextEpisode = true,
   onNextEpisode,
   onSelectStream,
+  onRetryStreams,
   onOpenManageAddons,
   onTriggerCompatHls,
   onRequestProxyFallback,
@@ -258,6 +264,10 @@ export function StremioStreamPlayer({
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
   const [activePanel, setActivePanel] = useState<ActiveControlPanel>(null);
   const [addonFilterInPlayer, setAddonFilterInPlayer] = useState<string>('all');
+  const [containerSize, setContainerSize] = useState<{
+    width: number;
+    height: number;
+  }>({ width: 0, height: 0 });
   const [hudToast, setHudToast] = useState<{
     label: string;
     value: string;
@@ -344,6 +354,44 @@ export function StremioStreamPlayer({
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      const nextWidth = Math.round(rect.width);
+      const nextHeight = Math.round(rect.height);
+      setContainerSize((prev) =>
+        prev.width === nextWidth && prev.height === nextHeight
+          ? prev
+          : { width: nextWidth, height: nextHeight }
+      );
+    };
+
+    updateSize();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateSize);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
+
+  useEffect(() => {
+    if (!activePanel) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setActivePanel(null);
+      }
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [activePanel]);
 
   // Persist user player preferences (volume boost, brightness, fill mode)
   useEffect(() => {
@@ -1859,6 +1907,65 @@ export function StremioStreamPlayer({
         ? Volume1
         : Volume2;
 
+  const popoverLayout = resolvePlayerPopoverLayout({
+    containerWidth: containerSize.width,
+    containerHeight: containerSize.height,
+    viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1024,
+    isFullscreen,
+  });
+
+  const renderControlPopover = (panelNode: ReactNode) => {
+    if (popoverLayout.mode === 'portal-sheet' && typeof document !== 'undefined') {
+      return createPortal(
+        <div
+          data-testid="player-popover-backdrop"
+          onClick={(e) => {
+            e.stopPropagation();
+            setActivePanel(null);
+          }}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[95] flex items-end justify-center bg-black/65 p-3 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur-sm sm:items-center"
+        >
+          {panelNode}
+        </div>,
+        document.body
+      );
+    }
+
+    if (popoverLayout.mode === 'fullscreen-centered') {
+      return (
+        <div
+          data-testid="player-popover-backdrop"
+          onClick={(e) => {
+            e.stopPropagation();
+            setActivePanel(null);
+          }}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="absolute inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-sm"
+        >
+          {panelNode}
+        </div>
+      );
+    }
+
+    return panelNode;
+  };
+
+  const compactPopoverWidthClass =
+    popoverLayout.mode === 'anchored'
+      ? 'absolute bottom-24 right-5 z-40 w-[min(320px,calc(100%-40px))]'
+      : 'w-[min(380px,calc(100vw-24px))]';
+  const addonsPopoverContainerClass =
+    popoverLayout.mode === 'anchored'
+      ? 'absolute bottom-24 right-5 z-40 flex w-[min(392px,calc(100%-40px))] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#14171f]/94 p-3.5 text-white shadow-[0_22px_54px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-2xl'
+      : popoverLayout.mode === 'fullscreen-centered'
+        ? 'flex w-[min(420px,calc(100%-24px))] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#14171f]/95 p-3.5 text-white shadow-[0_24px_60px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-2xl'
+        : 'flex max-h-[min(78dvh,520px)] w-[min(420px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#14171f]/95 p-3.5 text-white shadow-[0_24px_60px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-2xl';
+  const boundedPopoverStyle =
+    popoverLayout.maxHeightPx !== null
+      ? { maxHeight: `${popoverLayout.maxHeightPx}px` }
+      : undefined;
+
   return (
     <div
       ref={containerRef}
@@ -2213,431 +2320,507 @@ export function StremioStreamPlayer({
       ) : null}
 
       {/* Floating Apple Glass Popovers: Audio Boost (0–500%) & Brightness (40–200%) */}
-      {activePanel === 'audio' && (
-        <div
-          role="dialog"
-          aria-label="Ajuste de volume e Audio Boost até 500%"
-          onClick={(e) => e.stopPropagation()}
-          className="absolute bottom-20 right-3 z-40 w-[min(310px,calc(100%-24px))] rounded-2xl border border-white/20 bg-[#14171f]/88 p-4 text-white shadow-[0_22px_54px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-2xl sm:bottom-24 sm:right-5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Volume2
-                className={`h-4 w-4 ${
-                  boostActive ? 'text-sky-400' : 'text-white/85'
-                }`}
-                aria-hidden="true"
-              />
-              <span className="font-display text-xs font-semibold tracking-tight text-white">
-                Volume & Audio Boost
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span
-                className={`font-mono text-xs font-semibold tabular-nums ${
-                  boostActive ? 'text-sky-300' : 'text-white'
-                }`}
-              >
-                {isMuted ? 'Mudo' : `${volumePercent}%`}
-              </span>
-              {volumePercent !== DEFAULT_VOLUME_PERCENT && (
-                <button
-                  type="button"
-                  onClick={() => handleVolumeChange(DEFAULT_VOLUME_PERCENT)}
-                  className="rounded-lg border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white/85 transition-colors hover:bg-white/20"
+      {activePanel === 'audio' &&
+        renderControlPopover(
+          <div
+            role="dialog"
+            aria-label="Ajuste de volume e Audio Boost até 500%"
+            onClick={(e) => e.stopPropagation()}
+            style={boundedPopoverStyle}
+            className={`${compactPopoverWidthClass} max-h-[min(78dvh,420px)] overflow-y-auto rounded-2xl border border-white/20 bg-[#14171f]/92 p-4 text-white shadow-[0_22px_54px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-2xl`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Volume2
+                  className={`h-4 w-4 ${
+                    boostActive ? 'text-sky-400' : 'text-white/85'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="font-display text-xs font-semibold tracking-tight text-white">
+                  Volume & Audio Boost
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`font-mono text-xs font-semibold tabular-nums ${
+                    boostActive ? 'text-sky-300' : 'text-white'
+                  }`}
                 >
-                  100%
-                </button>
-              )}
+                  {isMuted ? 'Mudo' : `${volumePercent}%`}
+                </span>
+                {volumePercent !== DEFAULT_VOLUME_PERCENT && (
+                  <button
+                    type="button"
+                    onClick={() => handleVolumeChange(DEFAULT_VOLUME_PERCENT)}
+                    className="rounded-lg border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white/85 transition-colors hover:bg-white/20"
+                  >
+                    100%
+                  </button>
+                )}
+                {popoverLayout.mode !== 'anchored' && (
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel(null)}
+                    aria-label="Fechar painel de volume"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/15 bg-white/10 text-white/80 transition-colors hover:bg-white/20 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
 
-          <div className="mt-3.5 space-y-2">
-            <div className="relative flex items-center">
+            <div className="mt-3.5 space-y-2">
+              <div className="relative flex items-center">
+                <input
+                  type="range"
+                  min={MIN_VOLUME_PERCENT}
+                  max={MAX_VOLUME_PERCENT}
+                  step={5}
+                  value={isMuted ? 0 : volumePercent}
+                  aria-label="Controle de volume e boost até 500%"
+                  onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                  style={{
+                    background: `linear-gradient(to right, #0a84ff 0%, #38bdf8 ${((isMuted ? 0 : volumePercent) / MAX_VOLUME_PERCENT) * 100}%, rgba(255,255,255,0.2) ${((isMuted ? 0 : volumePercent) / MAX_VOLUME_PERCENT) * 100}%, rgba(255,255,255,0.2) 100%)`,
+                  }}
+                  className="h-2 w-full cursor-pointer appearance-none rounded-full [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-white/80 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
+                />
+              </div>
+              <div className="flex items-center justify-between font-mono text-[10px] text-white/55 tabular-nums">
+                <span>0%</span>
+                <span className="text-white/80">100% padrão</span>
+                <span className="text-sky-300">500% máx</span>
+              </div>
+            </div>
+
+            <div className="mt-3 grid grid-cols-4 gap-1.5">
+              {VOLUME_BOOST_PRESETS.map((preset) => {
+                const active = !isMuted && volumePercent === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => handleVolumeChange(preset)}
+                    className={`h-8 rounded-xl border font-mono text-xs font-medium tabular-nums transition-colors duration-75 ${
+                      active
+                        ? 'border-[#0a84ff]/70 bg-[#0a84ff]/35 text-white'
+                        : 'border-white/12 bg-white/[0.07] text-white/80 hover:bg-white/[0.15]'
+                    }`}
+                  >
+                    {preset}%
+                  </button>
+                );
+              })}
+            </div>
+
+            {!boostSupported && (
+              <p className="mt-2.5 text-[11px] leading-snug text-amber-200/85">
+                Este servidor não libera cabeçalhos CORS; o boost acima de 100% fica
+                limitado ao volume nativo do navegador.
+              </p>
+            )}
+          </div>
+        )}
+
+      {activePanel === 'brightness' &&
+        renderControlPopover(
+          <div
+            role="dialog"
+            aria-label="Ajuste de brilho da imagem"
+            onClick={(e) => e.stopPropagation()}
+            style={boundedPopoverStyle}
+            className={`${compactPopoverWidthClass} max-h-[min(78dvh,420px)] overflow-y-auto rounded-2xl border border-white/20 bg-[#14171f]/92 p-4 text-white shadow-[0_22px_54px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-2xl`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sun className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                <span className="font-display text-xs font-semibold tracking-tight text-white">
+                  Brilho da tela
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-xs font-semibold tabular-nums text-amber-200">
+                  {brightnessPercent}%
+                </span>
+                {brightnessPercent !== DEFAULT_BRIGHTNESS_PERCENT && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleBrightnessChange(DEFAULT_BRIGHTNESS_PERCENT)
+                    }
+                    className="rounded-lg border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white/85 transition-colors hover:bg-white/20"
+                  >
+                    Resetar
+                  </button>
+                )}
+                {popoverLayout.mode !== 'anchored' && (
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel(null)}
+                    aria-label="Fechar painel de brilho"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/15 bg-white/10 text-white/80 transition-colors hover:bg-white/20 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-3.5 space-y-2">
               <input
                 type="range"
-                min={MIN_VOLUME_PERCENT}
-                max={MAX_VOLUME_PERCENT}
+                min={MIN_BRIGHTNESS_PERCENT}
+                max={MAX_BRIGHTNESS_PERCENT}
                 step={5}
-                value={isMuted ? 0 : volumePercent}
-                aria-label="Controle de volume e boost até 500%"
-                onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                value={brightnessPercent}
+                aria-label="Controle de brilho do vídeo"
+                onChange={(e) => handleBrightnessChange(Number(e.target.value))}
                 style={{
-                  background: `linear-gradient(to right, #0a84ff 0%, #38bdf8 ${((isMuted ? 0 : volumePercent) / MAX_VOLUME_PERCENT) * 100}%, rgba(255,255,255,0.2) ${((isMuted ? 0 : volumePercent) / MAX_VOLUME_PERCENT) * 100}%, rgba(255,255,255,0.2) 100%)`,
+                  background: `linear-gradient(to right, #fbbf24 0%, #f59e0b ${((brightnessPercent - MIN_BRIGHTNESS_PERCENT) / (MAX_BRIGHTNESS_PERCENT - MIN_BRIGHTNESS_PERCENT)) * 100}%, rgba(255,255,255,0.2) ${((brightnessPercent - MIN_BRIGHTNESS_PERCENT) / (MAX_BRIGHTNESS_PERCENT - MIN_BRIGHTNESS_PERCENT)) * 100}%, rgba(255,255,255,0.2) 100%)`,
                 }}
                 className="h-2 w-full cursor-pointer appearance-none rounded-full [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-white/80 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
               />
+              <div className="flex items-center justify-between font-mono text-[10px] text-white/55 tabular-nums">
+                <span>40%</span>
+                <span className="text-white/80">100%</span>
+                <span>200%</span>
+              </div>
             </div>
-            <div className="flex items-center justify-between font-mono text-[10px] text-white/55 tabular-nums">
-              <span>0%</span>
-              <span className="text-white/80">100% padrão</span>
-              <span className="text-sky-300">500% máx</span>
-            </div>
-          </div>
 
-          <div className="mt-3 grid grid-cols-4 gap-1.5">
-            {VOLUME_BOOST_PRESETS.map((preset) => {
-              const active = !isMuted && volumePercent === preset;
-              return (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => handleVolumeChange(preset)}
-                  className={`h-8 rounded-xl border font-mono text-xs font-medium tabular-nums transition-colors duration-75 ${
-                    active
-                      ? 'border-[#0a84ff]/70 bg-[#0a84ff]/35 text-white'
-                      : 'border-white/12 bg-white/[0.07] text-white/80 hover:bg-white/[0.15]'
-                  }`}
-                >
-                  {preset}%
-                </button>
-              );
-            })}
-          </div>
-
-          {!boostSupported && (
-            <p className="mt-2.5 text-[11px] leading-snug text-amber-200/85">
-              Este servidor não libera cabeçalhos CORS; o boost acima de 100% fica
-              limitado ao volume nativo do navegador.
-            </p>
-          )}
-        </div>
-      )}
-
-      {activePanel === 'brightness' && (
-        <div
-          role="dialog"
-          aria-label="Ajuste de brilho da imagem"
-          onClick={(e) => e.stopPropagation()}
-          className="absolute bottom-20 right-3 z-40 w-[min(290px,calc(100%-24px))] rounded-2xl border border-white/20 bg-[#14171f]/88 p-4 text-white shadow-[0_22px_54px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-2xl sm:bottom-24 sm:right-5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Sun className="h-4 w-4 text-amber-300" aria-hidden="true" />
-              <span className="font-display text-xs font-semibold tracking-tight text-white">
-                Brilho da tela
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-xs font-semibold tabular-nums text-amber-200">
-                {brightnessPercent}%
-              </span>
-              {brightnessPercent !== DEFAULT_BRIGHTNESS_PERCENT && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleBrightnessChange(DEFAULT_BRIGHTNESS_PERCENT)
-                  }
-                  className="rounded-lg border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white/85 transition-colors hover:bg-white/20"
-                >
-                  Resetar
-                </button>
-              )}
+            <div className="mt-3 grid grid-cols-4 gap-1.5">
+              {BRIGHTNESS_PRESETS.map((preset) => {
+                const active = brightnessPercent === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => handleBrightnessChange(preset)}
+                    className={`h-8 rounded-xl border font-mono text-xs font-medium tabular-nums transition-colors ${
+                      active
+                        ? 'border-amber-400/70 bg-amber-400/25 text-amber-100'
+                        : 'border-white/12 bg-white/[0.07] text-white/80 hover:bg-white/[0.15]'
+                    }`}
+                  >
+                    {preset}%
+                  </button>
+                );
+              })}
             </div>
           </div>
+        )}
 
-          <div className="mt-3.5 space-y-2">
-            <input
-              type="range"
-              min={MIN_BRIGHTNESS_PERCENT}
-              max={MAX_BRIGHTNESS_PERCENT}
-              step={5}
-              value={brightnessPercent}
-              aria-label="Controle de brilho do vídeo"
-              onChange={(e) => handleBrightnessChange(Number(e.target.value))}
-              style={{
-                background: `linear-gradient(to right, #fbbf24 0%, #f59e0b ${((brightnessPercent - MIN_BRIGHTNESS_PERCENT) / (MAX_BRIGHTNESS_PERCENT - MIN_BRIGHTNESS_PERCENT)) * 100}%, rgba(255,255,255,0.2) ${((brightnessPercent - MIN_BRIGHTNESS_PERCENT) / (MAX_BRIGHTNESS_PERCENT - MIN_BRIGHTNESS_PERCENT)) * 100}%, rgba(255,255,255,0.2) 100%)`,
-              }}
-              className="h-2 w-full cursor-pointer appearance-none rounded-full [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-white/80 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
-            />
-            <div className="flex items-center justify-between font-mono text-[10px] text-white/55 tabular-nums">
-              <span>40%</span>
-              <span className="text-white/80">100%</span>
-              <span>200%</span>
+      {activePanel === 'mediabunny' &&
+        renderControlPopover(
+          <div
+            role="dialog"
+            aria-label="Inspeção e motor Mediabunny"
+            onClick={(e) => e.stopPropagation()}
+            style={boundedPopoverStyle}
+            className={`${compactPopoverWidthClass} max-h-[min(78dvh,420px)] overflow-y-auto rounded-2xl border border-white/20 bg-[#14171f]/94 p-4 text-white shadow-[0_22px_54px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-2xl`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Cpu className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                <span className="font-display text-xs font-semibold tracking-tight text-white">
+                  Mediabunny API
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-[11px] text-white/70">
+                  {useMediabunnyCanvas ? 'WebCodecs CanvasSink' : 'HTML5 Stream'}
+                </span>
+                {popoverLayout.mode !== 'anchored' && (
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel(null)}
+                    aria-label="Fechar painel Mediabunny"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/15 bg-white/10 text-white/80 transition-colors hover:bg-white/20 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
 
-          <div className="mt-3 grid grid-cols-4 gap-1.5">
-            {BRIGHTNESS_PRESETS.map((preset) => {
-              const active = brightnessPercent === preset;
-              return (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => handleBrightnessChange(preset)}
-                  className={`h-8 rounded-xl border font-mono text-xs font-medium tabular-nums transition-colors ${
-                    active
-                      ? 'border-amber-400/70 bg-amber-400/25 text-amber-100'
-                      : 'border-white/12 bg-white/[0.07] text-white/80 hover:bg-white/[0.15]'
-                  }`}
-                >
-                  {preset}%
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {activePanel === 'mediabunny' && (
-        <div
-          role="dialog"
-          aria-label="Inspeção e motor Mediabunny"
-          onClick={(e) => e.stopPropagation()}
-          className="absolute bottom-20 right-3 z-40 w-[min(320px,calc(100%-24px))] rounded-2xl border border-white/20 bg-[#14171f]/90 p-4 text-white shadow-[0_22px_54px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-2xl sm:bottom-24 sm:right-5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Cpu className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-              <span className="font-display text-xs font-semibold tracking-tight text-white">
-                Mediabunny API
-              </span>
-            </div>
-            <span className="font-mono text-[11px] text-white/70">
-              {useMediabunnyCanvas ? 'WebCodecs CanvasSink' : 'HTML5 Stream'}
-            </span>
-          </div>
-
-          {mediabunnyInfo ? (
-            <div className="mt-3 space-y-1.5 rounded-xl border border-white/10 bg-white/[0.05] p-2.5 text-[11px] text-white/80">
-              <p className="font-mono text-white/95">
-                {formatMediabunnyTrackSummary(mediabunnyInfo)}
+            {mediabunnyInfo ? (
+              <div className="mt-3 space-y-1.5 rounded-xl border border-white/10 bg-white/[0.05] p-2.5 text-[11px] text-white/80">
+                <p className="font-mono text-white/95">
+                  {formatMediabunnyTrackSummary(mediabunnyInfo)}
+                </p>
+                {mediabunnyInfo.video && (
+                  <p>
+                    Vídeo: {mediabunnyInfo.video.codec || 'n/d'} ·{' '}
+                    {mediabunnyInfo.video.canDecode ? 'Decodificável' : 'Limitado'}
+                  </p>
+                )}
+                {mediabunnyInfo.audio && (
+                  <p>
+                    Áudio: {mediabunnyInfo.audio.codec || 'n/d'} ·{' '}
+                    {mediabunnyInfo.audio.sampleRate} Hz
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="mt-2.5 text-[11px] text-white/65">
+                Analisando cabeçalhos do stream via Mediabunny...
               </p>
-              {mediabunnyInfo.video && (
-                <p>
-                  Vídeo: {mediabunnyInfo.video.codec || 'n/d'} ·{' '}
-                  {mediabunnyInfo.video.canDecode ? 'Decodificável' : 'Limitado'}
-                </p>
-              )}
-              {mediabunnyInfo.audio && (
-                <p>
-                  Áudio: {mediabunnyInfo.audio.codec || 'n/d'} ·{' '}
-                  {mediabunnyInfo.audio.sampleRate} Hz
-                </p>
-              )}
-            </div>
-          ) : (
-            <p className="mt-2.5 text-[11px] text-white/65">
-              Analisando cabeçalhos do stream via Mediabunny...
-            </p>
-          )}
+            )}
 
-          {!isHlsSource && !localFile && src && (
-            <button
-              type="button"
-              onClick={() => {
-                setMediabunnyFailed(false);
-                setUserEnginePref((prev) => !prev);
-                setActivePanel(null);
-              }}
-              className="mt-3 flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/10 text-xs font-medium text-white transition-colors hover:bg-white/20"
-            >
-              <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                {useMediabunnyCanvas
-                  ? 'Usar player HTML5 padrão'
-                  : 'Ativar motor Mediabunny (WebCodecs)'}
-              </span>
-            </button>
-          )}
-        </div>
-      )}
-
-      {activePanel === 'addons' && (
-        <div
-          role="dialog"
-          aria-label="Addons instalados e fontes de stream"
-          data-testid="player-addons-popover"
-          onClick={(e) => e.stopPropagation()}
-          className="absolute bottom-20 right-3 z-40 flex max-h-[min(66vh,360px)] w-[min(360px,calc(100%-24px))] flex-col rounded-2xl border border-white/20 bg-[#14171f]/94 p-3.5 text-white shadow-[0_22px_54px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-2xl sm:bottom-24 sm:right-5"
-        >
-          <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <Settings className="h-4 w-4 shrink-0 text-[#38bdf8]" aria-hidden="true" />
-              <span className="truncate font-display text-xs font-semibold tracking-tight text-white">
-                Addons e Fontes
-              </span>
-            </div>
-            {onOpenManageAddons && (
+            {!isHlsSource && !localFile && src && (
               <button
                 type="button"
                 onClick={() => {
+                  setMediabunnyFailed(false);
+                  setUserEnginePref((prev) => !prev);
                   setActivePanel(null);
-                  onOpenManageAddons();
                 }}
-                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/10 px-2.5 text-[11px] font-medium text-white/90 transition-colors hover:bg-white/20"
+                className="mt-3 flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/10 text-xs font-medium text-white transition-colors hover:bg-white/20"
               >
-                <Puzzle className="h-3 w-3" aria-hidden="true" />
-                <span>Gerenciar</span>
+                <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  {useMediabunnyCanvas
+                    ? 'Usar player HTML5 padrão'
+                    : 'Ativar motor Mediabunny (WebCodecs)'}
+                </span>
               </button>
             )}
           </div>
+        )}
 
-          <div className="mt-2.5 flex-1 space-y-3 overflow-y-auto pr-1">
-            {addons.length > 0 && (
-              <div>
-                <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/55">
-                  Addons instalados ({addons.filter((a) => a.enabled).length})
-                </p>
-                <div className="space-y-1.5">
+      {activePanel === 'addons' &&
+        renderControlPopover(
+          <div
+            role="dialog"
+            aria-label="Addons instalados e fontes de stream"
+            data-testid="player-addons-popover"
+            onClick={(e) => e.stopPropagation()}
+            style={boundedPopoverStyle}
+            className={addonsPopoverContainerClass}
+          >
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-white/10 pb-2.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Settings className="h-4 w-4 shrink-0 text-[#38bdf8]" aria-hidden="true" />
+                <span className="whitespace-nowrap font-display text-xs font-semibold tracking-tight text-white">
+                  Addons e Fontes
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                {onRetryStreams && (
                   <button
                     type="button"
-                    onClick={() => setAddonFilterInPlayer('all')}
-                    className={`flex w-full items-center justify-between rounded-xl border px-2.5 py-2 text-left text-xs transition-colors ${
-                      addonFilterInPlayer === 'all'
-                        ? 'border-[#0a84ff]/60 bg-[#0a84ff]/20 text-white'
-                        : 'border-white/10 bg-white/[0.04] text-white/80 hover:bg-white/[0.09]'
-                    }`}
+                    disabled={loadingStreams}
+                    onClick={() => {
+                      onRetryStreams();
+                      showToast('Fontes', 'Recarregando addons...');
+                    }}
+                    title="Recarregar fontes"
+                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/10 px-2 text-[11px] font-medium text-white/90 transition-colors hover:bg-white/20 disabled:opacity-50"
                   >
-                    <span className="font-medium">Todos os addons ativos</span>
-                    <span className="font-mono text-[10px] text-white/65 tabular-nums">
-                      {streams.length} {streams.length === 1 ? 'opção' : 'opções'}
-                    </span>
+                    <RotateCcw
+                      className={`h-3 w-3 ${loadingStreams ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>Recarregar</span>
                   </button>
-
-                  {addons
-                    .filter((a) => a.enabled)
-                    .map((addon) => {
-                      const count = streams.filter(
-                        (s) => s.addonId === addon.id || s.addonName === addon.name
-                      ).length;
-                      const isActiveFilter = addonFilterInPlayer === addon.name;
-                      const isDefaultAddon = addon.id === 'com.fenixflix';
-                      return (
-                        <button
-                          key={addon.id}
-                          type="button"
-                          onClick={() => {
-                            setAddonFilterInPlayer((prev) =>
-                              prev === addon.name ? 'all' : addon.name
-                            );
-                          }}
-                          className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs transition-colors ${
-                            isActiveFilter
-                              ? 'border-[#0a84ff]/60 bg-[#0a84ff]/22 text-white'
-                              : 'border-white/10 bg-white/[0.05] text-white/85 hover:bg-white/[0.1]'
-                          }`}
-                        >
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span className="truncate font-medium">{addon.name}</span>
-                            {isDefaultAddon && (
-                              <span className="shrink-0 rounded-md border border-emerald-400/35 bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-200">
-                                Padrão
-                              </span>
-                            )}
-                          </div>
-                          <span className="shrink-0 font-mono text-[10px] text-white/65 tabular-nums">
-                            {loadingStreams
-                              ? '...'
-                              : `${count} ${count === 1 ? 'stream' : 'streams'}`}
-                          </span>
-                        </button>
-                      );
-                    })}
-                </div>
+                )}
+                {onOpenManageAddons && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivePanel(null);
+                      onOpenManageAddons();
+                    }}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/10 px-2 text-[11px] font-medium text-white/90 transition-colors hover:bg-white/20"
+                  >
+                    <Puzzle className="h-3 w-3" aria-hidden="true" />
+                    <span>Gerenciar</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="close-player-addons-popover"
+                  onClick={() => setActivePanel(null)}
+                  aria-label="Fechar addons e fontes"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/10 text-white/80 transition-colors hover:bg-white/20 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
               </div>
-            )}
+            </div>
 
-            <div>
-              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/55">
-                Fontes disponíveis neste título
-              </p>
-              {loadingStreams ? (
-                <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-xs text-white/75">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  <span>Buscando streams...</span>
-                </div>
-              ) : (() => {
-                  const filtered =
-                    addonFilterInPlayer === 'all'
-                      ? streams
-                      : streams.filter((s) => s.addonName === addonFilterInPlayer);
-                  const playableList = filtered
-                    .filter((s) => Boolean(getPlayableStreamUrl(s)))
-                    .slice(0, 12);
+            <div className="mt-2.5 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+              {addons.length > 0 && (
+                <div>
+                  <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/55">
+                    Addons instalados ({addons.filter((a) => a.enabled).length})
+                  </p>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setAddonFilterInPlayer('all')}
+                      className={`flex w-full items-center justify-between rounded-xl border px-2.5 py-2 text-left text-xs transition-colors ${
+                        addonFilterInPlayer === 'all'
+                          ? 'border-[#0a84ff]/60 bg-[#0a84ff]/20 text-white'
+                          : 'border-white/10 bg-white/[0.04] text-white/80 hover:bg-white/[0.09]'
+                      }`}
+                    >
+                      <span className="font-medium">Todos os addons ativos</span>
+                      <span className="font-mono text-[10px] text-white/65 tabular-nums">
+                        {streams.length} {streams.length === 1 ? 'opção' : 'opções'}
+                      </span>
+                    </button>
 
-                  if (playableList.length === 0) {
-                    return (
-                      <p className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-[11px] text-white/65">
-                        {streams.length === 0
-                          ? 'Nenhuma fonte alternativa carregada no momento.'
-                          : 'Nenhuma fonte reproduzível encontrada para este addon.'}
-                      </p>
-                    );
-                  }
-
-                  return (
-                    <div className="space-y-1.5">
-                      {playableList.map((stream) => {
-                        const isSelected = selectedStreamUid === stream.uid;
+                    {addons
+                      .filter((a) => a.enabled)
+                      .map((addon) => {
+                        const count = streams.filter(
+                          (s) => s.addonId === addon.id || s.addonName === addon.name
+                        ).length;
+                        const isActiveFilter = addonFilterInPlayer === addon.name;
+                        const isDefaultAddon = addon.id === 'com.fenixflix';
                         return (
                           <button
-                            key={stream.uid}
+                            key={addon.id}
                             type="button"
                             onClick={() => {
-                              onSelectStream?.(stream);
-                              showToast('Fonte', `${stream.addonName} · ${stream.label}`);
-                              setActivePanel(null);
+                              setAddonFilterInPlayer((prev) =>
+                                prev === addon.name ? 'all' : addon.name
+                              );
                             }}
                             className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs transition-colors ${
-                              isSelected
-                                ? 'border-[#0a84ff]/70 bg-[#0a84ff]/28 text-white'
-                                : 'border-white/10 bg-white/[0.05] text-white/85 hover:bg-white/[0.12]'
+                              isActiveFilter
+                                ? 'border-[#0a84ff]/60 bg-[#0a84ff]/22 text-white'
+                                : 'border-white/10 bg-white/[0.05] text-white/85 hover:bg-white/[0.1]'
                             }`}
                           >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className="truncate font-semibold">
-                                  {stream.label}
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="truncate font-medium">{addon.name}</span>
+                              {isDefaultAddon && (
+                                <span className="shrink-0 rounded-md border border-emerald-400/35 bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-200">
+                                  Padrão
                                 </span>
-                                <span className="shrink-0 font-mono text-[10px] text-white/60">
-                                  · {stream.addonName}
-                                </span>
-                              </div>
-                              {stream.description && (
-                                <p className="mt-0.5 line-clamp-1 text-[10px] text-white/60">
-                                  {stream.description}
-                                </p>
                               )}
                             </div>
-                            {isSelected && (
-                              <Check
-                                className="h-3.5 w-3.5 shrink-0 text-sky-300"
-                                aria-hidden="true"
-                              />
-                            )}
+                            <span className="shrink-0 font-mono text-[10px] text-white/65 tabular-nums">
+                              {loadingStreams
+                                ? '...'
+                                : `${count} ${count === 1 ? 'stream' : 'streams'}`}
+                            </span>
                           </button>
                         );
                       })}
-                    </div>
-                  );
-                })()}
-            </div>
+                  </div>
+                </div>
+              )}
 
-            {onTriggerCompatHls && !isUsingCompatHls && (
-              <button
-                type="button"
-                disabled={compatHlsLoading}
-                onClick={() => {
-                  onTriggerCompatHls();
-                  setActivePanel(null);
-                }}
-                className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/18 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-500/28 disabled:opacity-50"
-              >
-                {compatHlsLoading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span>Modo Compatível H.264</span>
-              </button>
-            )}
+              <div>
+                <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/55">
+                  Fontes disponíveis neste título
+                </p>
+                {loadingStreams ? (
+                  <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-xs text-white/75">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    <span>Buscando streams...</span>
+                  </div>
+                ) : (() => {
+                    const selectedAddonObj = addons.find(
+                      (a) => a.name === addonFilterInPlayer || a.id === addonFilterInPlayer
+                    );
+                    const filtered =
+                      addonFilterInPlayer === 'all'
+                        ? streams
+                        : streams.filter(
+                            (s) =>
+                              s.addonName === addonFilterInPlayer ||
+                              (selectedAddonObj ? s.addonId === selectedAddonObj.id : false)
+                          );
+                    const playableList = filtered
+                      .filter((s) => Boolean(getPlayableStreamUrl(s)))
+                      .slice(0, 30);
+
+                    if (playableList.length === 0) {
+                      return (
+                        <p className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-[11px] text-white/65">
+                          {streams.length === 0
+                            ? 'Nenhuma fonte alternativa carregada no momento.'
+                            : 'Nenhuma fonte reproduzível encontrada para este addon.'}
+                        </p>
+                      );
+                    }
+
+                    return (
+                      <div className="space-y-1.5">
+                        {playableList.map((stream) => {
+                          const isSelected = selectedStreamUid === stream.uid;
+                          return (
+                            <button
+                              key={stream.uid}
+                              type="button"
+                              onClick={() => {
+                                onSelectStream?.(stream);
+                                showToast('Fonte', `${stream.addonName} · ${stream.label}`);
+                                setActivePanel(null);
+                              }}
+                              className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs transition-colors ${
+                                isSelected
+                                  ? 'border-[#0a84ff]/70 bg-[#0a84ff]/28 text-white'
+                                  : 'border-white/10 bg-white/[0.05] text-white/85 hover:bg-white/[0.12]'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate font-semibold">
+                                    {stream.label}
+                                  </span>
+                                  <span className="shrink-0 font-mono text-[10px] text-white/60">
+                                    · {stream.addonName}
+                                  </span>
+                                </div>
+                                {stream.description && (
+                                  <p className="mt-0.5 line-clamp-1 text-[10px] text-white/60">
+                                    {stream.description}
+                                  </p>
+                                )}
+                              </div>
+                              {isSelected && (
+                                <Check
+                                  className="h-3.5 w-3.5 shrink-0 text-sky-300"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+              </div>
+
+              {onTriggerCompatHls && !isUsingCompatHls && (
+                <button
+                  type="button"
+                  disabled={compatHlsLoading}
+                  onClick={() => {
+                    onTriggerCompatHls();
+                    setActivePanel(null);
+                  }}
+                  className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/18 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-500/28 disabled:opacity-50"
+                >
+                  {compatHlsLoading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>Modo Compatível H.264</span>
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
       {/* Netflix-style Next Episode Overlay (appears during credits or episode end) */}
-      {showNextEpisodeButton && nextEpisode && (
+      {showNextEpisodeButton && nextEpisode && activePanel === null && (
         <div
           data-testid="next-episode-overlay"
           data-credits-source={creditsTriggerSource}

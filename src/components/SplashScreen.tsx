@@ -1,6 +1,5 @@
 import { motion } from 'motion/react';
 import { ProtectedBrandLogo } from './ProtectedBrandLogo';
-import { SnowfallOverlay } from './SnowfallOverlay';
 
 export function SplashScreen() {
   return (
@@ -10,9 +9,8 @@ export function SplashScreen() {
       data-testid="reflix-splash-screen"
       onContextMenu={(e) => e.preventDefault()}
       style={{ WebkitTouchCallout: 'none', userSelect: 'none' }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#060608] select-none"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#080a0f] bg-[radial-gradient(60%_45%_at_50%_18%,rgba(56,102,184,0.16),transparent_70%)] select-none"
     >
-      <SnowfallOverlay density={42} />
       <motion.div
         initial={{ opacity: 0, scale: 0.92 }}
         animate={{ opacity: 1, scale: 1 }}

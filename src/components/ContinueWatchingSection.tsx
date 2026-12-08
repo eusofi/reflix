@@ -13,6 +13,10 @@ import {
   computeProgressPercent,
   formatRemainingTime,
 } from '../utils/continueWatching';
+import {
+  PROTECTED_CONTAINER_PROPS,
+  PROTECTED_IMAGE_PROPS,
+} from '../utils/imageProtection';
 import { getMediaKey } from '../utils/media';
 import {
   buildTitleLogoCacheKey,
@@ -130,7 +134,8 @@ function ContinueWatchingCard({
   return (
     <article
       data-testid={`continue-card-${key}`}
-      className="group relative w-[252px] shrink-0 snap-start sm:w-[296px] md:w-[320px] lg:w-[340px]"
+      {...PROTECTED_CONTAINER_PROPS}
+      className="apple-glass-card group relative w-[252px] shrink-0 snap-start sm:w-[296px] md:w-[320px] lg:w-[340px]"
     >
       <div
         ref={cardRef}
@@ -170,8 +175,7 @@ function ContinueWatchingCard({
           <button
             type="button"
             onClick={() => onResume(entry)}
-            onContextMenu={(e) => e.preventDefault()}
-            style={{ WebkitTouchCallout: 'none' }}
+            {...PROTECTED_CONTAINER_PROPS}
             aria-label={`Continuar assistindo ${media.title}, ${remainingLabel}`}
             className="relative block h-full w-full select-none text-left focus-visible:outline-2 focus-visible:outline-[#007aff]"
           >
@@ -190,7 +194,7 @@ function ContinueWatchingCard({
                 }}
                 src={artwork!}
                 alt={`Cena de ${media.title}`}
-                draggable={false}
+                {...PROTECTED_IMAGE_PROPS}
                 referrerPolicy="no-referrer"
                 onLoad={() => onImageLoad(key)}
                 onError={() => onImageError(key)}
@@ -285,7 +289,7 @@ function ContinueWatchingCard({
             onClick={() => onMarkCompleted(key)}
             aria-label={`Marcar ${media.title} como assistido`}
             title="Marcar como assistido"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white backdrop-blur-md transition-colors hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-white"
+            className="apple-glass-interactive inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white backdrop-blur-md hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-white"
           >
             <Check className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -294,7 +298,7 @@ function ContinueWatchingCard({
             onClick={() => onDismiss(key)}
             aria-label={`Remover ${media.title} de Continuar assistindo`}
             title="Remover da lista"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white backdrop-blur-md transition-colors hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-white"
+            className="apple-glass-interactive inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white backdrop-blur-md hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-white"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -353,7 +357,7 @@ export function ContinueWatchingSection({
               type="button"
               onClick={() => scrollByOffset(-1)}
               aria-label="Rolar Continuar assistindo para a esquerda"
-              className="glass-panel inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] transition-colors hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
+              className="glass-panel apple-glass-interactive inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -361,7 +365,7 @@ export function ContinueWatchingSection({
               type="button"
               onClick={() => scrollByOffset(1)}
               aria-label="Rolar Continuar assistindo para a direita"
-              className="glass-panel inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] transition-colors hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
+              className="glass-panel apple-glass-interactive inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
             >
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </button>

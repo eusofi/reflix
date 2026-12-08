@@ -111,11 +111,16 @@ function shapeRichDarkColor(
   maxSaturation = 0.62
 ): string {
   const hsl = rgbToHsl(r, g, b);
+  // Nudge desaturated olive-yellow tones toward warm bronze so dark backdrops never turn murky green
+  const hue =
+    hsl.h >= 0.11 && hsl.h <= 0.22 && hsl.s < 0.48
+      ? Math.max(0.06, hsl.h * 0.65)
+      : hsl.h;
   const sat =
     hsl.s < 0.06
       ? Math.min(0.14, hsl.s + 0.05)
       : Math.max(minSaturation, Math.min(maxSaturation, hsl.s * 0.92));
-  const shaped = hslToRgb(hsl.h, sat, targetLightness);
+  const shaped = hslToRgb(hue, sat, targetLightness);
   return rgbToHex(shaped.r, shaped.g, shaped.b);
 }
 

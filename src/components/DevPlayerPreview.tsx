@@ -50,6 +50,7 @@ export function DevPlayerPreview() {
       ? new URLSearchParams(window.location.search)
       : new URLSearchParams();
   const mode = params.get('mode');
+  const previewIsVip = params.get('vip') === '1';
   const queryType: MediaType = params.get('type') === 'tv' ? 'tv' : 'movie';
   const parsedId = Number(params.get('id') || '693134');
   const queryId = Number.isInteger(parsedId) && parsedId > 0 ? parsedId : 693134;
@@ -135,6 +136,9 @@ export function DevPlayerPreview() {
             isSaved={false}
             initialResumeTime={1380}
             addons={previewAddons}
+            isVip={previewIsVip}
+            userEmail={previewIsVip ? 'vip@gmail.com' : 'membro@gmail.com'}
+            previewStreams={PREVIEW_SAMPLE_STREAMS}
             devMode
             onOpenSettings={() => {}}
             onSelectMedia={(next) => setSelectedItem(next)}

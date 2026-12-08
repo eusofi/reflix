@@ -9,6 +9,11 @@ import type {
   StreamingPlatformConfig,
 } from '../types/media';
 import { filterKidsSafeItems } from '../utils/kidsFilter';
+import {
+  PROTECTED_IMAGE_PROPS,
+  PROTECTED_MEDIA_STYLE,
+  preventImageSaveEvent,
+} from '../utils/imageProtection';
 import { getMediaKey } from '../utils/media';
 import {
   buildCollageTiles,
@@ -144,15 +149,21 @@ export function PlatformShowcaseView({
               {collageTiles.map((tile, idx) => (
                 <div
                   key={`collage-${platform.slug}-${getMediaKey(tile)}-${idx}`}
-                  className="aspect-[2/3] overflow-hidden rounded-lg ring-1 ring-white/[0.08]"
-                  style={{ backgroundColor: platform.emblemBgColor }}
+                  onContextMenu={preventImageSaveEvent}
+                  onDragStart={preventImageSaveEvent}
+                  className="aspect-[2/3] select-none overflow-hidden rounded-lg ring-1 ring-white/[0.08]"
+                  style={{
+                    ...PROTECTED_MEDIA_STYLE,
+                    backgroundColor: platform.emblemBgColor,
+                  }}
                 >
                   {tile.posterUrl ? (
                     <img
                       src={tile.posterUrl}
                       alt=""
                       referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover object-center"
+                      {...PROTECTED_IMAGE_PROPS}
+                      className="pointer-events-none h-full w-full select-none object-cover object-center"
                     />
                   ) : (
                     <div
@@ -186,20 +197,27 @@ export function PlatformShowcaseView({
           {/* Centered Floating Rounded Emblem Badge */}
           <div className="pointer-events-none absolute left-1/2 top-[34%] z-10 -translate-x-1/2 -translate-y-1/2 sm:top-[38%]">
             <div
-              className="flex h-16 w-16 -rotate-6 items-center justify-center overflow-hidden rounded-2xl border border-white/20 backdrop-blur-md sm:h-20 sm:w-20"
-              style={{ backgroundColor: platform.emblemBgColor }}
+              onContextMenu={preventImageSaveEvent}
+              onDragStart={preventImageSaveEvent}
+              className="flex h-16 w-16 -rotate-6 select-none items-center justify-center overflow-hidden rounded-2xl border border-white/20 backdrop-blur-md sm:h-20 sm:w-20"
+              style={{
+                ...PROTECTED_MEDIA_STYLE,
+                backgroundColor: platform.emblemBgColor,
+              }}
             >
               {platform.slug === 'netflix' ? (
                 <img
                   src={platform.bannerUrl}
                   alt=""
-                  className="h-full w-full scale-150 object-cover object-center"
+                  {...PROTECTED_IMAGE_PROPS}
+                  className="pointer-events-none h-full w-full scale-150 select-none object-cover object-center"
                 />
               ) : (
                 <img
                   src={platform.officialLogoUrl}
                   alt=""
-                  className={`max-h-[62%] max-w-[78%] object-contain ${
+                  {...PROTECTED_IMAGE_PROPS}
+                  className={`pointer-events-none max-h-[62%] max-w-[78%] select-none object-contain ${
                     platform.invertLogoOnDark ? 'brightness-0 invert' : ''
                   }`}
                 />
@@ -214,7 +232,8 @@ export function PlatformShowcaseView({
               <img
                 src={platform.officialLogoUrl}
                 alt={`Logo oficial ${platform.name}`}
-                className={`h-9 w-auto max-w-[200px] object-contain object-left sm:h-12 sm:max-w-[260px] ${
+                {...PROTECTED_IMAGE_PROPS}
+                className={`pointer-events-none h-9 w-auto max-w-[200px] select-none object-contain object-left sm:h-12 sm:max-w-[260px] ${
                   platform.invertLogoOnDark ? 'brightness-0 invert' : ''
                 }`}
               />
@@ -232,7 +251,7 @@ export function PlatformShowcaseView({
                   ? 'Retomar animação do fundo'
                   : 'Pausar animação do fundo'
               }
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/30 bg-black/45 text-white backdrop-blur-md transition-colors hover:bg-black/70 focus-visible:outline-2 focus-visible:outline-white"
+              className="apple-glass-interactive inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/30 bg-black/45 text-white backdrop-blur-md hover:bg-black/70 focus-visible:outline-2 focus-visible:outline-white"
             >
               {ambientPaused ? (
                 <Play className="h-4 w-4 translate-x-[1px] fill-current" aria-hidden="true" />
@@ -350,7 +369,7 @@ export function PlatformShowcaseView({
       <button
         type="button"
         onClick={onBack}
-        className="fixed bottom-5 left-1/2 z-40 inline-flex h-11 -translate-x-1/2 items-center gap-2 rounded-full border border-white/25 bg-[#121318]/85 px-6 text-sm font-semibold text-white shadow-[0_14px_36px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-xl transition-all duration-150 hover:scale-[1.03] hover:bg-[#191b22]/95 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-white"
+        className="apple-glass-interactive fixed bottom-5 left-1/2 z-40 inline-flex h-11 -translate-x-1/2 items-center gap-2 rounded-full border border-white/25 bg-[#121318]/85 px-6 text-sm font-semibold text-white shadow-[0_14px_36px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-xl hover:bg-[#191b22]/95 focus-visible:outline-2 focus-visible:outline-white"
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         <span>{t.backButton}</span>

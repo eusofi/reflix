@@ -98,6 +98,39 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidVipUser(data) {
+      return data.keys().hasAll([
+          'emailLower',
+          'active',
+          'addedByUid',
+          'addedByEmail',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'emailLower',
+          'displayName',
+          'planLabel',
+          'active',
+          'addedByUid',
+          'addedByEmail',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidEmailDocId(data.emailLower) &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80)) &&
+        (!('planLabel' in data) || (data.planLabel is string && data.planLabel.size() <= 60)) &&
+        data.active is bool &&
+        data.addedByUid is string &&
+        data.addedByUid.size() >= 1 &&
+        data.addedByUid.size() <= 128 &&
+        data.addedByEmail is string &&
+        data.addedByEmail.size() >= 5 &&
+        data.addedByEmail.size() <= 160 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidUserProfile(data) {
       return data.keys().hasAll([
           'ownerUid',
@@ -213,6 +246,45 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName',
           'role',
+          'active',
+          'updatedAt'
+        ]) &&
+        isOwner();
+      allow delete: if isVerifiedSignedIn() &&
+        isValidEmailDocId(emailKey) &&
+        !isBootstrapOwnerEmail(emailKey) &&
+        isOwner();
+    }
+
+    match /vip_users/{emailKey} {
+      allow get: if isVerifiedSignedIn() &&
+        isValidEmailDocId(emailKey) && (
+          emailKey == request.auth.token.email.lower() ||
+          isOwner()
+        );
+      allow list: if isVerifiedSignedIn() &&
+        isBootstrapOwnerEmail(request.auth.token.email) &&
+        resource.data.addedByEmail == request.auth.token.email.lower();
+      allow create: if isVerifiedSignedIn() &&
+        isValidEmailDocId(emailKey) &&
+        isValidVipUser(incoming()) &&
+        incoming().emailLower == emailKey &&
+        incoming().addedByUid == request.auth.uid &&
+        incoming().addedByEmail == request.auth.token.email.lower() &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isOwner();
+      allow update: if isVerifiedSignedIn() &&
+        isValidEmailDocId(emailKey) &&
+        isValidVipUser(incoming()) &&
+        incoming().emailLower == existing().emailLower &&
+        incoming().addedByUid == existing().addedByUid &&
+        incoming().addedByEmail == existing().addedByEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'planLabel',
           'active',
           'updatedAt'
         ]) &&

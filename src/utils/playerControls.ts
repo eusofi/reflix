@@ -210,3 +210,54 @@ export function savePlayerPreferences(
     // Ignore storage errors
   }
 }
+
+export type PlayerPopoverMode =
+  | 'portal-sheet'
+  | 'fullscreen-centered'
+  | 'anchored';
+
+export interface PlayerPopoverLayout {
+  mode: PlayerPopoverMode;
+  maxHeightPx: number | null;
+}
+
+export function resolvePlayerPopoverLayout(params: {
+  containerWidth: number;
+  containerHeight: number;
+  viewportWidth?: number;
+  isFullscreen: boolean;
+}): PlayerPopoverLayout {
+  const { containerWidth, containerHeight, viewportWidth = 1024, isFullscreen } =
+    params;
+
+  const hasMeasuredSize = containerWidth > 0 && containerHeight > 0;
+  const isCompactNonFullscreen =
+    !isFullscreen &&
+    (hasMeasuredSize
+      ? containerHeight < 420 || containerWidth < 560
+      : viewportWidth < 640);
+
+  if (isCompactNonFullscreen) {
+    return {
+      mode: 'portal-sheet',
+      maxHeightPx: null,
+    };
+  }
+
+  if (isFullscreen && hasMeasuredSize && containerHeight < 460) {
+    return {
+      mode: 'fullscreen-centered',
+      maxHeightPx: Math.max(180, containerHeight - 24),
+    };
+  }
+
+  const anchoredMaxHeight = hasMeasuredSize
+    ? Math.max(180, Math.min(400, Math.floor(containerHeight - 108)))
+    : 360;
+
+  return {
+    mode: 'anchored',
+    maxHeightPx: anchoredMaxHeight,
+  };
+}
+

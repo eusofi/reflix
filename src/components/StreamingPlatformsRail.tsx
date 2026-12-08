@@ -3,6 +3,10 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { STREAMING_PLATFORMS } from '../data/streamingPlatforms';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { StreamingPlatformSlug } from '../types/media';
+import {
+  PROTECTED_CONTAINER_PROPS,
+  PROTECTED_IMAGE_PROPS,
+} from '../utils/imageProtection';
 import { CardSnowCap } from './CardSnowCap';
 import {
   EdgeFadeHorizontalRail,
@@ -35,7 +39,7 @@ export function StreamingPlatformsRail({
             type="button"
             onClick={() => railRef.current?.scrollByOffset(-1)}
             aria-label="Rolar plataformas para a esquerda"
-            className="glass-panel inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] transition-colors hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
+            className="glass-panel apple-glass-interactive inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
           >
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -43,7 +47,7 @@ export function StreamingPlatformsRail({
             type="button"
             onClick={() => railRef.current?.scrollByOffset(1)}
             aria-label="Rolar plataformas para a direita"
-            className="glass-panel inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] transition-colors hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
+            className="glass-panel apple-glass-interactive inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#1d1d1f] hover:bg-white/80 dark:text-[#f2f3f5] dark:hover:bg-white/[0.1]"
           >
             <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -66,7 +70,8 @@ export function StreamingPlatformsRail({
               onClick={() => onSelectPlatform(platform.slug)}
               aria-label={`Explorar catálogo exclusivo ${platform.name}`}
               data-platform-slug={platform.slug}
-              className="group relative aspect-[16/9.8] w-[264px] shrink-0 snap-start overflow-hidden rounded-[3px] bg-[#18191d] ring-1 ring-black/[0.08] transition-all duration-200 ease-out hover:-translate-y-0.5 hover:ring-black/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#007aff] dark:ring-white/[0.08] dark:hover:ring-white/30 sm:w-[316px] lg:w-[356px]"
+              {...PROTECTED_CONTAINER_PROPS}
+              className="apple-glass-card group relative aspect-[16/9.8] w-[264px] shrink-0 snap-start select-none overflow-hidden rounded-[3px] bg-[#18191d] ring-1 ring-black/[0.08] hover:ring-black/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#007aff] dark:ring-white/[0.08] dark:hover:ring-white/30 sm:w-[316px] lg:w-[356px]"
             >
               {!isLoaded && (
                 <div
@@ -85,6 +90,7 @@ export function StreamingPlatformsRail({
                 src={platform.bannerUrl}
                 alt={platform.name}
                 loading="lazy"
+                {...PROTECTED_IMAGE_PROPS}
                 onLoad={() =>
                   setLoadedBanners((prev) =>
                     prev[platform.slug] ? prev : { ...prev, [platform.slug]: true }
@@ -95,7 +101,7 @@ export function StreamingPlatformsRail({
                     prev[platform.slug] ? prev : { ...prev, [platform.slug]: true }
                   )
                 }
-                className={`h-full w-full object-cover object-center transition-all duration-300 ease-out group-hover:scale-[1.035] ${
+                className={`pointer-events-none h-full w-full select-none object-cover object-center transition-all duration-300 ease-out group-hover:scale-[1.035] ${
                   isLoaded ? 'opacity-100' : 'opacity-0'
                 }`}
               />

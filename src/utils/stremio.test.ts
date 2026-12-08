@@ -6,6 +6,7 @@ import {
   buildStremioVideoIds,
   buildTorrentPlaybackUrl,
   ensureDefaultMemberAddons,
+  filterPlaceholderNoticeStreams,
   getAddonBaseUrl,
   getPlayableStreamUrl,
   loadPreferredSource,
@@ -191,13 +192,15 @@ test('pickPreferredPlayableStream prioritizes direct streams and falls back to t
   );
 });
 
-test('ensureDefaultMemberAddons auto-installs FenixFlix and preserves user addons and toggles', () => {
+test('ensureDefaultMemberAddons auto-installs FenixFlix, heals prefixes/resources, and strips legacy Omegatech test providers', () => {
   const initial = ensureDefaultMemberAddons([]);
   assert.equal(initial.length, 1);
   assert.equal(initial[0].id, 'com.fenixflix');
   assert.equal(initial[0].manifestUrl, DEFAULT_FENIXFLIX_MANIFEST_URL);
   assert.equal(initial[0].enabled, true);
+  assert.ok(initial[0].idPrefixes.includes('tt'));
   assert.ok(initial[0].idPrefixes.includes('tmdb'));
+  assert.ok(initial[0].resources.includes('stream'));
 
   const customAddon = parseStremioManifest(
     { id: 'com.custom.addon', name: 'Meu Addon', version: '1.0.0', resources: ['stream'], types: ['movie'] },
@@ -205,18 +208,67 @@ test('ensureDefaultMemberAddons auto-installs FenixFlix and preserves user addon
     5000
   );
 
-  const mergedWithCustom = ensureDefaultMemberAddons([customAddon]);
-  assert.equal(mergedWithCustom.length, 2);
-  assert.equal(mergedWithCustom[0].id, 'com.fenixflix');
-  assert.equal(mergedWithCustom[1].id, 'com.custom.addon');
+  const legacyYts = {
+    ...customAddon,
+    id: 'app.omegatech.yts4k',
+    name: 'YTS 4K (Teste)',
+    baseUrl: 'https://api.omegatech.app/api/movie/Yts',
+    manifestUrl: 'https://api.omegatech.app/api/movie/Yts/manifest.json',
+  };
+  const legacyMoviebox = {
+    ...customAddon,
+    id: 'app.omegatech.moviebox4k',
+    name: 'MovieBox 4K (Teste)',
+    baseUrl: 'https://api.omegatech.app/api/movie/Moviebox_off',
+  };
 
-  const disabledFenix = ensureDefaultMemberAddons([
-    { ...DEFAULT_FENIXFLIX_ADDON, enabled: false },
+  const damagedFenix = {
+    ...DEFAULT_FENIXFLIX_ADDON,
+    idPrefixes: ['tt'],
+    resources: ['catalog'],
+    enabled: false,
+  };
+
+  const merged = ensureDefaultMemberAddons([
+    legacyYts,
+    legacyMoviebox,
+    damagedFenix,
     customAddon,
   ]);
-  assert.equal(disabledFenix.length, 2);
-  assert.equal(disabledFenix[0].enabled, false);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].id, 'com.fenixflix');
+  assert.equal(merged[0].enabled, false);
+  assert.ok(merged[0].idPrefixes.includes('tmdb'));
+  assert.ok(merged[0].resources.includes('stream'));
+  assert.equal(merged[1].id, 'com.custom.addon');
+  assert.equal(merged.some((a) => /omegatech/i.test(a.id) || /omegatech/i.test(a.baseUrl)), false);
   assert.equal(loadPreferredSource(), 'stremio');
+});
+
+test('filterPlaceholderNoticeStreams strips unavailable addon notice dummy streams while preserving real playable streams', () => {
+  const addon = { id: 'com.fenixflix', name: 'FenixFlix' };
+  const dummyNotice = normalizeStremioStream(
+    {
+      name: 'FenixFlix ⚠️',
+      title: 'Addon não está disponível no momento',
+      url: 'https://stream.fenixhub.online/notice.mp4',
+    },
+    addon,
+    0
+  )!;
+  const realStream = normalizeStremioStream(
+    {
+      name: 'FenixFlix 1080p',
+      title: 'Interestelar · Dublado',
+      url: 'https://stream.fenixhub.online/ff/r/real123',
+    },
+    addon,
+    1
+  )!;
+
+  const filtered = filterPlaceholderNoticeStreams([dummyNotice, realStream]);
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].uid, realStream.uid);
 });
 
 test('pickBestCinemetaMatch selects exact title and release year over homonyms', () => {

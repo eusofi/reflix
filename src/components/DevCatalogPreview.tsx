@@ -30,7 +30,6 @@ import { MediaCard } from './MediaCard';
 import { MediaInfoModal } from './MediaInfoModal';
 import { PlatformShowcaseView } from './PlatformShowcaseView';
 import { SettingsModal } from './SettingsModal';
-import { SnowfallOverlay } from './SnowfallOverlay';
 import { StreamingPlatformsRail } from './StreamingPlatformsRail';
 import { TopTenSection } from './TopTenSection';
 import { WatchView } from './WatchView';
@@ -40,6 +39,11 @@ export function DevCatalogPreview() {
   const isKidsPreview = useMemo(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('kids') === '1';
+  }, []);
+
+  const isVipPreview = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('vip') === '1';
   }, []);
 
   const initialPlatform = useMemo<StreamingPlatformSlug | null>(() => {
@@ -100,7 +104,13 @@ export function DevCatalogPreview() {
   const [debouncedQuery, setDebouncedQuery] = useState<string>('');
   const [selectedMedia, setSelectedMedia] = useState<MediaItem | null>(null);
   const [infoModalItem, setInfoModalItem] = useState<MediaItem | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const initialSettingsParam = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('settings');
+  }, []);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(() =>
+    Boolean(initialSettingsParam)
+  );
   const [catalogItems, setCatalogItems] = useState<MediaItem[]>(() =>
     isKidsPreview ? filterKidsSafeItems(CURATED_CATALOG) : CURATED_CATALOG
   );
@@ -235,7 +245,6 @@ export function DevCatalogPreview() {
         isPlatformThemeActive ? 'platform-theme-dark text-[#f5f5f7]' : ''
       }`}
     >
-      {!selectedMedia && <SnowfallOverlay />}
       {isPlatformThemeActive && selectedPlatformConfig && (
         <div
           aria-hidden="true"
@@ -289,6 +298,8 @@ export function DevCatalogPreview() {
             watchlistKeys={watchlistKeys}
             addons={ensureDefaultMemberAddons(installedAddons)}
             isKids={isKidsPreview}
+            isVip={isVipPreview}
+            userEmail={isVipPreview ? 'vip@gmail.com' : 'membro@gmail.com'}
             devMode
             onOpenSettings={() => setSettingsOpen(true)}
             onSelectMedia={handleOpenMedia}
@@ -422,6 +433,7 @@ export function DevCatalogPreview() {
 
       <SettingsModal
         isOpen={settingsOpen}
+        initialTab={initialSettingsParam === 'access' ? 'access' : 'addons'}
         onClose={() => setSettingsOpen(false)}
         addons={installedAddons}
         onInstallAddon={(addon) =>
@@ -442,6 +454,8 @@ export function DevCatalogPreview() {
         onToggleTheme={() => setIsDark((prev) => !prev)}
         tasteProfile={tasteProfile}
         onResetTasteProfile={handleResetTasteProfile}
+        isOwner={initialSettingsParam === 'access'}
+        ownerEmail={initialSettingsParam === 'access' ? 'pedrogabrielsoarez88@gmail.com' : ''}
       />
 
       <MediaInfoModal
@@ -449,8 +463,12 @@ export function DevCatalogPreview() {
         isSaved={
           infoModalItem ? watchlistKeys.has(getMediaKey(infoModalItem)) : false
         }
+        isVip={isVipPreview}
         onClose={() => setInfoModalItem(null)}
         onWatch={handleOpenMedia}
+        onDownload={(item) => {
+          setSelectedMedia(item);
+        }}
         onToggleWatchlist={toggleWatchlist}
       />
     </div>

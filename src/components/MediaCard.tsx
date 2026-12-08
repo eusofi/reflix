@@ -1,5 +1,6 @@
 import { Bookmark, Check } from 'lucide-react';
 import type { MediaItem } from '../types/media';
+import { PROTECTED_CONTAINER_PROPS } from '../utils/imageProtection';
 import { CardSnowCap } from './CardSnowCap';
 import { MediaPoster } from './MediaPoster';
 
@@ -20,7 +21,8 @@ export function MediaCard({
 }: MediaCardProps) {
   return (
     <article
-      className={`group relative aspect-[2/3] w-full overflow-hidden rounded-[2px] bg-[#18191d] ring-1 ring-black/[0.08] transition-all duration-200 ease-out hover:-translate-y-0.5 hover:ring-black/25 dark:ring-white/[0.12] dark:hover:ring-white/30 ${className}`}
+      {...PROTECTED_CONTAINER_PROPS}
+      className={`apple-glass-card group relative aspect-[2/3] w-full overflow-hidden rounded-[2px] bg-[#18191d] ring-1 ring-black/[0.08] hover:ring-black/25 dark:ring-white/[0.12] dark:hover:ring-white/30 ${className}`}
     >
       <button
         type="button"
@@ -48,7 +50,7 @@ export function MediaCard({
             ? `Remover ${item.title} da minha lista`
             : `Adicionar ${item.title} à minha lista`
         }
-        className={`absolute right-2 top-2.5 z-30 inline-flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition-all duration-200 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-white ${
+        className={`apple-glass-interactive absolute right-2 top-2.5 z-30 inline-flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-white ${
           isSaved
             ? 'border-[#0a84ff]/60 bg-[#007aff]/90 text-white opacity-100'
             : 'border-white/20 bg-black/65 text-white/90 opacity-0 hover:bg-black/85 group-hover:opacity-100 group-focus-within:opacity-100'

@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
@@ -36,6 +36,7 @@ import {
   type TmdbVideoCandidate,
 } from './src/utils/media';
 import { upgradeTmdbBackdropToOriginal } from './src/utils/trailerStream';
+import { sanitizeDownloadFilename } from './src/utils/downloadHelper';
 import { resolveMediaAwards } from './src/utils/awards';
 import {
   buildSeedCategoryShelves,
@@ -68,7 +69,9 @@ import {
 } from './src/utils/platforms';
 import {
   buildStremioVideoIds,
+  filterPlaceholderNoticeStreams,
   isBlockedHostname,
+  isRateLimitNoticeStream,
   normalizeStremioManifestUrl,
   normalizeStremioStream,
   parseStremioManifest,
@@ -257,37 +260,69 @@ async function assertPublicHttpUrl(rawUrl: string): Promise<URL> {
 
 async function fetchExternalJsonSafe<T>(
   rawUrl: string,
-  redirectsLeft = 2
+  redirectsLeft = 2,
+  timeoutMs = 15000,
+  retriesLeft = 1
 ): Promise<T> {
   const safeUrl = await assertPublicHttpUrl(rawUrl);
-  const res = await fetch(safeUrl.toString(), {
-    headers: {
-      Accept: 'application/json',
-      'User-Agent': 'REFLIX-Stremio-Client/1.0',
-    },
-    redirect: 'manual',
-    signal: AbortSignal.timeout(15000),
-  });
+  try {
+    const res = await fetch(safeUrl.toString(), {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'REFLIX-Stremio-Client/1.0',
+      },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
 
-  if (
-    res.status >= 300 &&
-    res.status < 400 &&
-    res.headers.get('location') &&
-    redirectsLeft > 0
-  ) {
-    const nextUrl = new URL(res.headers.get('location')!, safeUrl).toString();
-    return fetchExternalJsonSafe<T>(nextUrl, redirectsLeft - 1);
-  }
+    if (
+      res.status >= 300 &&
+      res.status < 400 &&
+      res.headers.get('location') &&
+      redirectsLeft > 0
+    ) {
+      const nextUrl = new URL(res.headers.get('location')!, safeUrl).toString();
+      return fetchExternalJsonSafe<T>(
+        nextUrl,
+        redirectsLeft - 1,
+        timeoutMs,
+        retriesLeft
+      );
+    }
 
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
+    if (!res.ok) {
+      if ((res.status === 429 || res.status >= 500) && retriesLeft > 0) {
+        await new Promise((r) => setTimeout(r, 350));
+        return fetchExternalJsonSafe<T>(
+          rawUrl,
+          redirectsLeft,
+          timeoutMs,
+          retriesLeft - 1
+        );
+      }
+      throw new Error(`HTTP ${res.status}`);
+    }
 
-  const text = await res.text();
-  if (text.length > 5_000_000) {
-    throw new Error('Resposta do addon excedeu o tamanho máximo');
+    const text = await res.text();
+    if (text.length > 5_000_000) {
+      throw new Error('Resposta do addon excedeu o tamanho máximo');
+    }
+    return JSON.parse(text) as T;
+  } catch (err) {
+    if (
+      retriesLeft > 0 &&
+      !(err instanceof Error && err.message.startsWith('HTTP 4'))
+    ) {
+      await new Promise((r) => setTimeout(r, 350));
+      return fetchExternalJsonSafe<T>(
+        rawUrl,
+        redirectsLeft,
+        timeoutMs,
+        retriesLeft - 1
+      );
+    }
+    throw err;
   }
-  return JSON.parse(text) as T;
 }
 
 const logoCache = new Map<string, string | null>();
@@ -2059,7 +2094,7 @@ async function startServer() {
 
   app.post('/api/stremio/inspect', async (req, res) => {
     const rawUrl =
-      typeof req.body?.manifestUrl === 'string' ? req.body.manifestUrl : '';
+      typeof req.body?.manifestUrl === 'string' ? req.body.manifestUrl.trim() : '';
 
     let normalizedUrl: string;
     try {
@@ -2142,34 +2177,43 @@ async function startServer() {
     }
 
     if (!imdbId && (reqOriginalTitle || reqTitle)) {
-      try {
-        const searchTitle = (reqOriginalTitle || reqTitle).slice(0, 120);
-        const cinemetaUrl = `https://v3-cinemeta.strem.io/catalog/${stremioType}/top/search=${encodeURIComponent(
-          searchTitle
-        )}.json`;
-        const metaRes = await fetchExternalJsonSafe<{
-          metas?: {
-            id?: string;
-            imdb_id?: string;
-            name?: string;
-            year?: string | number;
-            releaseInfo?: string;
-          }[];
-        }>(cinemetaUrl);
-        const matchedId = pickBestCinemetaMatch(metaRes.metas ?? [], {
-          title: reqTitle,
-          originalTitle: reqOriginalTitle,
-          releaseYear: reqReleaseYear,
-        });
-        if (matchedId && /^tt\d+$/i.test(matchedId)) {
-          imdbId = matchedId;
-          stremioImdbCache.set(imdbCacheKey, {
-            imdbId,
-            expiresAt: Date.now() + 60 * 60 * 1000,
+      const searchCandidates = Array.from(
+        new Set(
+          [reqOriginalTitle, reqTitle]
+            .map((v) => v.trim().slice(0, 120))
+            .filter(Boolean)
+        )
+      );
+      for (const searchTitle of searchCandidates) {
+        try {
+          const cinemetaUrl = `https://v3-cinemeta.strem.io/catalog/${stremioType}/top/search=${encodeURIComponent(
+            searchTitle
+          )}.json`;
+          const metaRes = await fetchExternalJsonSafe<{
+            metas?: {
+              id?: string;
+              imdb_id?: string;
+              name?: string;
+              year?: string | number;
+              releaseInfo?: string;
+            }[];
+          }>(cinemetaUrl);
+          const matchedId = pickBestCinemetaMatch(metaRes.metas ?? [], {
+            title: reqTitle,
+            originalTitle: reqOriginalTitle,
+            releaseYear: reqReleaseYear,
           });
+          if (matchedId && /^tt\d+$/i.test(matchedId)) {
+            imdbId = matchedId;
+            stremioImdbCache.set(imdbCacheKey, {
+              imdbId,
+              expiresAt: Date.now() + 60 * 60 * 1000,
+            });
+            break;
+          }
+        } catch {
+          // Try next search candidate or proceed with tmdb: fallback
         }
-      } catch {
-        // Proceed without IMDb fallback if Cinemeta is unreachable
       }
     } else if (imdbId) {
       stremioImdbCache.set(imdbCacheKey, {
@@ -2189,11 +2233,8 @@ async function startServer() {
           typeof entry.id === 'string' ? entry.id.slice(0, 120) : 'addon';
         const addonName =
           typeof entry.name === 'string' ? entry.name.slice(0, 80) : addonId;
-        const baseUrl = sanitizeHttpUrl(entry.baseUrl)?.replace(/\/+$/, '');
-        const idPrefixes = Array.isArray(entry.idPrefixes)
-          ? entry.idPrefixes.filter((p): p is string => typeof p === 'string')
-          : ['tt'];
 
+        const baseUrl = sanitizeHttpUrl(entry.baseUrl)?.replace(/\/+$/, '');
         if (!baseUrl) {
           statuses.push({
             addonId,
@@ -2204,6 +2245,16 @@ async function startServer() {
           });
           return;
         }
+
+        const isFenixAddon =
+          addonId === 'com.fenixflix' ||
+          /fenixflix\.fenixhub\.online/i.test(baseUrl);
+        const rawPrefixes = Array.isArray(entry.idPrefixes)
+          ? entry.idPrefixes.filter((p): p is string => typeof p === 'string')
+          : ['tt'];
+        const idPrefixes = isFenixAddon
+          ? Array.from(new Set(['tt', 'tmdb', ...rawPrefixes]))
+          : rawPrefixes;
 
         const candidateIds = buildStremioVideoIds({
           mediaType,
@@ -2226,51 +2277,62 @@ async function startServer() {
         }
 
         let lastError: string | undefined;
+        let rateLimited = false;
+        const mergedStreams: StremioStreamItem[] = [];
 
-        const candidateResults = await Promise.all(
-          candidateIds.map(async (videoId) => {
-            const streamUrl = `${baseUrl}/stream/${stremioType}/${encodeURIComponent(
-              videoId
-            )}.json`;
-            const cached = stremioStreamResponseCache.get(streamUrl);
-            if (cached && Date.now() < cached.expiresAt) {
-              return cached.streams.map((s) => ({
+        for (const videoId of candidateIds) {
+          const streamUrl = `${baseUrl}/stream/${stremioType}/${encodeURIComponent(
+            videoId
+          )}.json`;
+          const cached = stremioStreamResponseCache.get(streamUrl);
+          if (cached && Date.now() < cached.expiresAt) {
+            const cachedClean = filterPlaceholderNoticeStreams(cached.streams).map(
+              (s) => ({
                 ...s,
                 addonId,
                 addonName,
-              }));
+              })
+            );
+            if (cachedClean.length > 0) {
+              mergedStreams.push(...cachedClean);
+              break;
             }
-            try {
-              const payload = await fetchExternalJsonSafe<{ streams?: unknown[] }>(
-                streamUrl
-              );
-              const rawList = Array.isArray(payload.streams)
-                ? payload.streams
-                : [];
-              const normalized = rawList
-                .map((s, idx) =>
-                  normalizeStremioStream(s, { id: addonId, name: addonName }, idx)
-                )
-                .filter((s): s is StremioStreamItem => Boolean(s));
-              if (normalized.length > 0) {
-                if (stremioStreamResponseCache.size >= 120) {
-                  const firstKey = stremioStreamResponseCache.keys().next().value;
-                  if (firstKey) stremioStreamResponseCache.delete(firstKey);
-                }
-                stremioStreamResponseCache.set(streamUrl, {
-                  streams: normalized,
-                  expiresAt: Date.now() + 5 * 60 * 1000,
-                });
-              }
-              return normalized;
-            } catch (err) {
-              lastError = err instanceof Error ? err.message : 'Falha na consulta';
-              return [] as StremioStreamItem[];
-            }
-          })
-        );
+          }
+          try {
+            const payload = await fetchExternalJsonSafe<{ streams?: unknown[] }>(
+              streamUrl
+            );
+            const rawList = Array.isArray(payload.streams) ? payload.streams : [];
+            const mapped = rawList
+              .map((s, idx) =>
+                normalizeStremioStream(s, { id: addonId, name: addonName }, idx)
+              )
+              .filter((s): s is StremioStreamItem => Boolean(s));
 
-        const mergedStreams = candidateResults.flat();
+            if (mapped.some((s) => isRateLimitNoticeStream(s))) {
+              rateLimited = true;
+            }
+
+            const normalized = filterPlaceholderNoticeStreams(mapped);
+            if (normalized.length > 0) {
+              if (stremioStreamResponseCache.size >= 120) {
+                const firstKey = stremioStreamResponseCache.keys().next().value;
+                if (firstKey) stremioStreamResponseCache.delete(firstKey);
+              }
+              stremioStreamResponseCache.set(streamUrl, {
+                streams: normalized,
+                expiresAt: Date.now() + 15 * 60 * 1000,
+              });
+              mergedStreams.push(...normalized);
+              break;
+            }
+            if (rateLimited) {
+              break;
+            }
+          } catch (err) {
+            lastError = err instanceof Error ? err.message : 'Falha na consulta';
+          }
+        }
 
         if (mergedStreams.length > 0) {
           allStreams.push(...mergedStreams);
@@ -2279,6 +2341,15 @@ async function startServer() {
             addonName,
             status: 'ok',
             count: mergedStreams.length,
+          });
+        } else if (rateLimited) {
+          statuses.push({
+            addonId,
+            addonName,
+            status: 'error',
+            count: 0,
+            error:
+              'A addon FenixFlix atingiu o limite temporário de requisições. Aguarde alguns instantes e tente novamente.',
           });
         } else if (lastError) {
           statuses.push({
@@ -2301,7 +2372,7 @@ async function startServer() {
 
     const directCandidates = allStreams
       .filter((s) => s.kind === 'direct' && Boolean(s.url))
-      .slice(0, 12);
+      .slice(0, 24);
 
     const resolvedUrlsByUid: Record<string, string> = {};
     if (directCandidates.length > 0) {
@@ -2574,6 +2645,15 @@ async function startServer() {
       Accept: '*/*',
       'Accept-Encoding': 'identity',
     };
+    const hostLower = safeUrl.hostname.toLowerCase();
+    if (
+      hostLower.endsWith('hakunaymatata.com') ||
+      hostLower.endsWith('aoneroom.com') ||
+      hostLower.endsWith('movieboxhd.net')
+    ) {
+      reqHeaders.Referer = 'https://movieboxhd.net/';
+      reqHeaders.Origin = 'https://movieboxhd.net';
+    }
     if (rangeHeader) {
       reqHeaders.Range = rangeHeader;
     }
@@ -2915,6 +2995,268 @@ async function startServer() {
   });
   app.get('/api/stremio/stream-proxy', (req, res) => {
     void handleSoloStremioStreamProxy(req, res);
+  });
+
+  function setAttachmentHeaders(res: express.Response, safeFilename: string) {
+    const asciiFallback = safeFilename.replace(/[^\x20-\x7e]/g, '_');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(
+        safeFilename
+      )}`
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+  }
+
+  async function handleSoloStremioDownload(
+    req: express.Request,
+    res: express.Response
+  ) {
+    const token = typeof req.query.token === 'string' ? req.query.token : '';
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const rawFilename =
+      typeof req.query.filename === 'string' ? req.query.filename : '';
+    const claims = verifySoloPlaybackToken(token);
+    if (!claims) {
+      return res.status(401).json({ error: 'Token de download inválido ou expirado.' });
+    }
+    if (!rawUrl || rawUrl.length > 2048) {
+      return res.status(400).json({ error: 'URL de mídia ausente ou inválida.' });
+    }
+
+    const safeFilename = sanitizeDownloadFilename(rawFilename || 'reflix_video.mp4');
+
+    // Dev sample video file attachment support
+    if (
+      process.env.NODE_ENV !== 'production' &&
+      rawUrl === '/api/dev/sample-video'
+    ) {
+      const samplePath = path.resolve(__dirname, '.playwright-cli/sample-4x3.mp4');
+      const fallbackPath = path.join(os.tmpdir(), 'reflix-dev-sample.mp4');
+      const targetFile = fs.existsSync(samplePath) ? samplePath : fallbackPath;
+      if (!fs.existsSync(targetFile)) {
+        await new Promise<void>((resolve, reject) => {
+          execFile(
+            'ffmpeg',
+            [
+              '-y',
+              '-f',
+              'lavfi',
+              '-i',
+              'color=c=#0b0c11:s=640x360:d=3',
+              '-f',
+              'lavfi',
+              '-i',
+              'anullsrc=r=44100:cl=stereo',
+              '-t',
+              '3',
+              '-c:v',
+              'libx264',
+              '-pix_fmt',
+              'yuv420p',
+              '-c:a',
+              'aac',
+              '-movflags',
+              '+faststart',
+              fallbackPath,
+            ],
+            { timeout: 15_000 },
+            (err) => (err ? reject(err) : resolve())
+          );
+        }).catch(() => {});
+      }
+      if (!fs.existsSync(targetFile)) {
+        return res.status(404).json({ error: 'Arquivo de demonstração indisponível.' });
+      }
+      setAttachmentHeaders(res, safeFilename);
+      res.setHeader('Content-Type', 'video/mp4');
+      if (req.method === 'HEAD') {
+        const stat = fs.statSync(targetFile);
+        res.setHeader('Content-Length', String(stat.size));
+        return res.status(200).end();
+      }
+      return res.sendFile(targetFile);
+    }
+
+    // Unwrap stream-proxy URL if passed
+    let targetUrl = rawUrl;
+    if (targetUrl.startsWith('/api/stremio/stream-proxy')) {
+      const parsedProxy = new URL(targetUrl, 'http://reflix.local');
+      targetUrl = (parsedProxy.searchParams.get('url') || '').trim();
+      if (!targetUrl) {
+        return res.status(400).json({ error: 'URL de mídia ausente.' });
+      }
+    }
+
+    // Support internal torrent stream proxy route via validated path regex
+    const isLocalTorrent =
+      /^\/api\/stremio\/torrent-stream\/(?:[a-fA-F0-9]{40}|[a-zA-Z2-7]{32})(?:\/[^?#\s]*)?(?:\?[^#\s]*)?$/.test(
+        targetUrl
+      );
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30_000);
+    const onClose = () => {
+      controller.abort();
+    };
+    req.on('close', onClose);
+
+    try {
+      const upstream = isLocalTorrent
+        ? await fetch(`http://127.0.0.1:${Number(process.env.PORT || 3000)}${targetUrl}`, {
+            method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+            headers:
+              typeof req.headers.range === 'string'
+                ? { Range: req.headers.range }
+                : undefined,
+            signal: controller.signal,
+          })
+        : await fetchExternalStreamSafe(
+            targetUrl,
+            req.method === 'HEAD' ? 'HEAD' : 'GET',
+            typeof req.headers.range === 'string' ? req.headers.range : undefined,
+            controller.signal
+          );
+      clearTimeout(timeoutId);
+
+      const rawContentType = upstream.headers.get('content-type') || '';
+      if (/^text\/html/i.test(rawContentType)) {
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // Ignore cancel errors
+        }
+        return res
+          .status(415)
+          .json({ error: 'Destino retornou HTML em vez de arquivo de vídeo.' });
+      }
+
+      if (!upstream.ok && upstream.status !== 206) {
+        return res
+          .status(upstream.status)
+          .json({ error: `Origem retornou HTTP ${upstream.status}` });
+      }
+
+      const resolvedUpstreamUrl = isLocalTorrent
+        ? targetUrl
+        : upstream.url || targetUrl;
+      const inferredMime = inferMediaMimeType(
+        resolvedUpstreamUrl,
+        rawContentType
+      );
+
+      if (isM3u8Response(resolvedUpstreamUrl, inferredMime)) {
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // Ignore
+        }
+        const mp4Filename = safeFilename.replace(/\.[^.]+$/, '.mp4');
+        setAttachmentHeaders(res, mp4Filename);
+        res.setHeader('Content-Type', 'video/mp4');
+        if (req.method === 'HEAD') {
+          return res.status(200).end();
+        }
+
+        const resolvedFfmpegUrl = await resolvePublicMediaUrlForFfmpeg(
+          resolvedUpstreamUrl
+        );
+        const ffProc = spawn(
+          'ffmpeg',
+          [
+            '-loglevel',
+            'error',
+            '-fflags',
+            '+genpts',
+            '-i',
+            resolvedFfmpegUrl,
+            '-c',
+            'copy',
+            '-bsf:a',
+            'aac_adtstoasc',
+            '-movflags',
+            'frag_keyframe+empty_moov',
+            '-f',
+            'mp4',
+            'pipe:1',
+          ],
+          { stdio: ['ignore', 'pipe', 'pipe'] }
+        );
+        res.status(200);
+        ffProc.stdout.pipe(res);
+        ffProc.on('error', () => {
+          if (!res.headersSent) {
+            res.status(502).end();
+          } else {
+            res.destroy();
+          }
+        });
+        res.on('close', () => {
+          if (!ffProc.killed) {
+            ffProc.kill('SIGKILL');
+          }
+        });
+        return;
+      }
+
+      res.status(upstream.status);
+      const copyHeaders = [
+        'content-length',
+        'content-range',
+        'accept-ranges',
+        'etag',
+        'last-modified',
+      ];
+      for (const h of copyHeaders) {
+        const val = upstream.headers.get(h);
+        if (val) res.setHeader(h, val);
+      }
+      setAttachmentHeaders(res, safeFilename);
+      res.setHeader('Content-Type', inferredMime || 'video/mp4');
+      if (!res.getHeader('accept-ranges')) {
+        res.setHeader('Accept-Ranges', 'bytes');
+      }
+
+      if (req.method === 'HEAD' || !upstream.body) {
+        res.end();
+        return;
+      }
+
+      const nodeStream = Readable.fromWeb(
+        upstream.body as unknown as WebReadableStream<Uint8Array>
+      );
+      nodeStream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(502).end();
+        } else {
+          res.destroy();
+        }
+      });
+      res.on('close', () => {
+        nodeStream.destroy();
+      });
+      nodeStream.pipe(res);
+    } catch (err) {
+      clearTimeout(timeoutId);
+      if (!res.headersSent) {
+        res.status(502).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Falha ao iniciar o download do arquivo.',
+        });
+      }
+    } finally {
+      req.off('close', onClose);
+    }
+  }
+
+  app.head('/api/stremio/download', (req, res) => {
+    void handleSoloStremioDownload(req, res);
+  });
+  app.get('/api/stremio/download', (req, res) => {
+    void handleSoloStremioDownload(req, res);
   });
 
   app.post('/api/stremio/compat-hls/start', async (req, res) => {

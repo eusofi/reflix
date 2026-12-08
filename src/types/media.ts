@@ -176,6 +176,7 @@ export interface StremioAddonStreamStatus {
   status: 'ok' | 'empty' | 'error';
   count: number;
   error?: string;
+  rateLimited?: boolean;
 }
 
 export interface StremioStreamsResponse {
@@ -190,6 +191,17 @@ export interface AllowedUserRecord {
   emailLower: string;
   displayName?: string;
   role: 'member' | 'admin';
+  active: boolean;
+  addedByUid: string;
+  addedByEmail: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface VipUserRecord {
+  emailLower: string;
+  displayName?: string;
+  planLabel?: string;
   active: boolean;
   addedByUid: string;
   addedByEmail: string;

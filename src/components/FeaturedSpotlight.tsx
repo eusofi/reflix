@@ -4,6 +4,11 @@ import { Bookmark, Check, Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import type { MediaItem } from '../types/media';
 import { filterKidsSafeItems } from '../utils/kidsFilter';
+import {
+  PROTECTED_IMAGE_PROPS,
+  PROTECTED_MEDIA_STYLE,
+  preventImageSaveEvent,
+} from '../utils/imageProtection';
 import { getMediaKey } from '../utils/media';
 import { useResolvedTitleLogo } from '../utils/titleLogoCache';
 import {
@@ -402,8 +407,10 @@ export function FeaturedSpotlight({
         {/* Curved Top Cinema Trailer Frame (static Top 10 selection, native HD video, zero YouTube chrome) */}
         <div
           data-testid="spotlight-banner-frame"
-          className="relative aspect-[16/8.6] w-full overflow-hidden rounded-t-2xl bg-[#161820] sm:aspect-[16/7.4] sm:rounded-t-3xl lg:aspect-[16/6.4] lg:max-h-[450px]"
-          style={{ clipPath: `url(#${clipSvgId})` }}
+          onContextMenu={preventImageSaveEvent}
+          onDragStart={preventImageSaveEvent}
+          className="relative aspect-[16/8.6] w-full select-none overflow-hidden rounded-t-2xl bg-[#161820] sm:aspect-[16/7.4] sm:rounded-t-3xl lg:aspect-[16/6.4] lg:max-h-[450px]"
+          style={{ ...PROTECTED_MEDIA_STYLE, clipPath: `url(#${clipSvgId})` }}
         >
           {/* Native HTML5 HD Video Layer (overscan-cropped so 2.39:1 baked-in black letterbox bars never show) */}
           <video
@@ -415,6 +422,7 @@ export function FeaturedSpotlight({
             playsInline
             preload="auto"
             disablePictureInPicture
+            onContextMenu={preventImageSaveEvent}
             poster={hasBackdrop ? backdrop! : undefined}
             onPlaying={() => {
               if (videoRef.current && videoRef.current.videoWidth > 0) {
@@ -461,9 +469,10 @@ export function FeaturedSpotlight({
                 src={backdrop!}
                 alt={`Cena de ${current.title}`}
                 referrerPolicy="no-referrer"
+                {...PROTECTED_IMAGE_PROPS}
                 onLoad={() => setLoadedBackdropKey(mediaKey)}
                 onError={() => setBackdropErrorKey(mediaKey)}
-                className={`relative z-[2] h-full w-full object-cover object-center transition-opacity duration-500 ${
+                className={`pointer-events-none relative z-[2] h-full w-full select-none object-cover object-center transition-opacity duration-500 ${
                   isBackdropLoaded ? 'opacity-100' : 'opacity-0'
                 }`}
               />
@@ -539,7 +548,7 @@ export function FeaturedSpotlight({
               onClick={handleTogglePause}
               aria-label={isPaused ? 'Reproduzir trailer' : 'Pausar trailer'}
               aria-pressed={isPaused}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/45 bg-black/35 text-white backdrop-blur-md transition-colors hover:bg-black/55 focus-visible:outline-2 focus-visible:outline-white sm:h-11 sm:w-11"
+              className="apple-glass-interactive inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/45 bg-black/35 text-white backdrop-blur-md hover:bg-black/55 focus-visible:outline-2 focus-visible:outline-white sm:h-11 sm:w-11"
             >
               {isPaused ? (
                 <Play
@@ -559,7 +568,7 @@ export function FeaturedSpotlight({
                 isMuted ? 'Ativar som do trailer' : 'Silenciar trailer'
               }
               aria-pressed={!isMuted}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/35 bg-black/35 text-white backdrop-blur-md transition-colors hover:bg-black/55 focus-visible:outline-2 focus-visible:outline-white sm:h-11 sm:w-11"
+              className="apple-glass-interactive inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/35 bg-black/35 text-white backdrop-blur-md hover:bg-black/55 focus-visible:outline-2 focus-visible:outline-white sm:h-11 sm:w-11"
             >
               {isMuted ? (
                 <VolumeX className="h-4 w-4" aria-hidden="true" />
@@ -610,7 +619,7 @@ export function FeaturedSpotlight({
           <button
             type="button"
             onClick={() => onWatch(current)}
-            className="inline-flex h-10.5 flex-1 items-center justify-center gap-2 rounded-full bg-[#1d1d1f] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#323236] focus-visible:outline-2 focus-visible:outline-[#007aff] dark:border dark:border-white/20 dark:bg-white dark:text-[#111317] dark:hover:bg-white/90 whitespace-nowrap sm:h-11 sm:flex-initial sm:px-7 sm:text-[15px]"
+            className="apple-glass-interactive inline-flex h-10.5 flex-1 items-center justify-center gap-2 rounded-full bg-[#1d1d1f] px-4 text-sm font-semibold text-white hover:bg-[#323236] focus-visible:outline-2 focus-visible:outline-[#007aff] dark:border dark:border-white/20 dark:bg-white dark:text-[#111317] dark:hover:bg-white/90 whitespace-nowrap sm:h-11 sm:flex-initial sm:px-7 sm:text-[15px]"
           >
             <Play className="h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
             <span>{t.watchNowButton}</span>
@@ -620,7 +629,7 @@ export function FeaturedSpotlight({
             type="button"
             onClick={() => onToggleWatchlist(current)}
             aria-pressed={isSaved}
-            className="glass-panel inline-flex h-10.5 flex-1 items-center justify-center gap-2 rounded-full px-4 text-sm font-semibold text-[#1d1d1f] transition-colors hover:bg-white/80 focus-visible:outline-2 focus-visible:outline-[#007aff] dark:text-[#f2f3f5] dark:hover:bg-white/[0.1] whitespace-nowrap sm:h-11 sm:flex-initial sm:px-6 sm:text-[15px]"
+            className="glass-panel apple-glass-interactive inline-flex h-10.5 flex-1 items-center justify-center gap-2 rounded-full px-4 text-sm font-semibold text-[#1d1d1f] hover:bg-white/80 focus-visible:outline-2 focus-visible:outline-[#007aff] dark:text-[#f2f3f5] dark:hover:bg-white/[0.1] whitespace-nowrap sm:h-11 sm:flex-initial sm:px-6 sm:text-[15px]"
           >
             {isSaved ? (
               <>
