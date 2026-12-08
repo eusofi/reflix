@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
-  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -319,47 +317,7 @@ export default function App() {
     };
   }, [language]);
 
-  // Complete Google OAuth redirect sign-in after returning to the app.
-  useEffect(() => {
-    let mounted = true;
-
-    getRedirectResult(auth)
-      .then((result) => {
-        if (!mounted || !result?.user) return;
-        // Apply the redirect result immediately; the auth-state listener remains
-        // responsible for subsequent refreshes and persistence changes.
-        setFirebaseUser(result.user);
-        setAuthError(null);
-      })
-      .catch((err: unknown) => {
-        const code =
-          err && typeof err === 'object' && 'code' in err
-            ? String((err as { code?: string }).code)
-            : '';
-        console.error('Firebase redirect sign-in failed:', err);
-        if (!mounted) return;
-        if (code === 'auth/unauthorized-domain') {
-          setAuthError('Domínio não autorizado no Firebase Authentication. Confira os domínios autorizados do projeto.');
-        } else if (code === 'auth/operation-not-allowed') {
-          setAuthError('O provedor Google não está habilitado no Firebase Authentication.');
-        } else if (code === 'auth/network-request-failed') {
-          setAuthError('Falha de conexão ao concluir o login Google. Verifique a conexão e tente novamente.');
-        } else if (code === 'auth/invalid-credential') {
-          setAuthError('O Google retornou uma credencial inválida. Tente entrar novamente.');
-        } else {
-          setAuthError(`Falha ao concluir o login Google (${code || 'erro sem código'}). Tente novamente.`);
-        }
-      })
-      .finally(() => {
-        if (mounted) setSigningIn(false);
-      });
-
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  // Listen to Firebase Auth state & verify private allowlist
+  // Complete Google OAuth redirect sign-in private allowlist
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
@@ -787,9 +745,6 @@ export default function App() {
     language,
   ]);
 
-  const isEmbeddedIframe =
-    typeof window !== 'undefined' && window.self !== window.top;
-
   const handleGoogleSignIn = useCallback(async () => {
     setSigningIn(true);
     setAuthError(null);
@@ -800,14 +755,6 @@ export default function App() {
         err && typeof err === 'object' && 'code' in err
           ? String((err as { code?: string }).code)
           : '';
-      if (code === 'auth/popup-blocked' && !isEmbeddedIframe) {
-        try {
-          await signInWithRedirect(auth, googleProvider);
-          return;
-        } catch (redirectErr) {
-          console.error('Firebase redirect fallback failed:', redirectErr);
-        }
-      }
       if (code === 'auth/popup-closed-by-user') {
         setAuthError('Login cancelado antes da conclusão.');
       } else if (code === 'auth/popup-blocked') {
@@ -823,7 +770,7 @@ export default function App() {
     } finally {
       setSigningIn(false);
     }
-  }, [isEmbeddedIframe]);
+  }, []);
 
   const handleSwitchGoogleAccount = useCallback(async () => {
     setSigningIn(true);
@@ -836,20 +783,12 @@ export default function App() {
         err && typeof err === 'object' && 'code' in err
           ? String((err as { code?: string }).code)
           : '';
-      if (code === 'auth/popup-blocked' && !isEmbeddedIframe) {
-        try {
-          await signInWithRedirect(auth, googleProvider);
-          return;
-        } catch (redirectErr) {
-          console.error('Firebase redirect switch fallback failed:', redirectErr);
-        }
-      }
       console.error('Firebase Google account switch failed:', err);
       setAuthError('Não foi possível trocar de conta Google.');
     } finally {
       setSigningIn(false);
     }
-  }, [isEmbeddedIframe]);
+  }, []);
 
   const handleSignOut = useCallback(async () => {
     if (firebaseUser) {
