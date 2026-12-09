@@ -291,7 +291,7 @@ async function fetchExternalJsonSafe<T>(
     }
 
     if (!res.ok) {
-      if ((res.status === 429 || res.status >= 500) && retriesLeft > 0) {
+      if (res.status >= 500 && retriesLeft > 0) {
         await new Promise((r) => setTimeout(r, 350));
         return fetchExternalJsonSafe<T>(
           rawUrl,
@@ -2279,6 +2279,8 @@ async function startServer() {
         let lastError: string | undefined;
         let rateLimited = false;
         const mergedStreams: StremioStreamItem[] = [];
+        const cooldownUntil = stremioAddonCooldownUntil.get(baseUrl) ?? 0;
+        const isInCooldown = Date.now() < cooldownUntil;
 
         for (const videoId of candidateIds) {
           const streamUrl = `${baseUrl}/stream/${stremioType}/${encodeURIComponent(
@@ -2298,6 +2300,10 @@ async function startServer() {
               break;
             }
           }
+          if (isInCooldown) {
+            rateLimited = true;
+            break;
+          }
           try {
             const payload = await fetchExternalJsonSafe<{ streams?: unknown[] }>(
               streamUrl
@@ -2311,6 +2317,7 @@ async function startServer() {
 
             if (mapped.some((s) => isRateLimitNoticeStream(s))) {
               rateLimited = true;
+              stremioAddonCooldownUntil.set(baseUrl, Date.now() + 20_000);
             }
 
             const normalized = filterPlaceholderNoticeStreams(mapped);
@@ -2330,7 +2337,13 @@ async function startServer() {
               break;
             }
           } catch (err) {
-            lastError = err instanceof Error ? err.message : 'Falha na consulta';
+            const msg = err instanceof Error ? err.message : 'Falha na consulta';
+            lastError = msg;
+            if (/\b(?:403|429)\b|rate.?limit/i.test(msg)) {
+              rateLimited = true;
+              stremioAddonCooldownUntil.set(baseUrl, Date.now() + 20_000);
+              break;
+            }
           }
         }
 
@@ -2348,8 +2361,8 @@ async function startServer() {
             addonName,
             status: 'error',
             count: 0,
-            error:
-              'A addon FenixFlix atingiu o limite temporário de requisições. Aguarde alguns instantes e tente novamente.',
+            rateLimited: true,
+            error: `A addon ${addonName} atingiu o limite temporário de requisições.`,
           });
         } else if (lastError) {
           statuses.push({
@@ -2435,6 +2448,7 @@ async function startServer() {
     string,
     { streams: StremioStreamItem[]; expiresAt: number }
   >();
+  const stremioAddonCooldownUntil = new Map<string, number>();
   const stremioRedirectUrlCache = new Map<
     string,
     { resolvedUrl: string; expiresAt: number }
@@ -3103,7 +3117,7 @@ async function startServer() {
     req.on('close', onClose);
 
     try {
-      const upstream = isLocalTorrent
+      let upstream = isLocalTorrent
         ? await fetch(`http://127.0.0.1:${Number(process.env.PORT || 3000)}${targetUrl}`, {
             method: req.method === 'HEAD' ? 'HEAD' : 'GET',
             headers:
@@ -3118,6 +3132,23 @@ async function startServer() {
             typeof req.headers.range === 'string' ? req.headers.range : undefined,
             controller.signal
           );
+      if (
+        req.method === 'HEAD' &&
+        !isLocalTorrent &&
+        (upstream.status === 403 || upstream.status === 405 || upstream.status === 501)
+      ) {
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // Ignore cancel error
+        }
+        upstream = await fetchExternalStreamSafe(
+          targetUrl,
+          'GET',
+          'bytes=0-0',
+          controller.signal
+        );
+      }
       clearTimeout(timeoutId);
 
       const rawContentType = upstream.headers.get('content-type') || '';
@@ -3133,6 +3164,13 @@ async function startServer() {
       }
 
       if (!upstream.ok && upstream.status !== 206) {
+        if (req.method === 'HEAD') {
+          try {
+            await upstream.body?.cancel();
+          } catch {
+            // Ignore cancel error
+          }
+        }
         return res
           .status(upstream.status)
           .json({ error: `Origem retornou HTTP ${upstream.status}` });
@@ -3167,6 +3205,14 @@ async function startServer() {
           [
             '-loglevel',
             'error',
+            '-user_agent',
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            '-reconnect',
+            '1',
+            '-reconnect_streamed',
+            '1',
+            '-reconnect_delay_max',
+            '2',
             '-fflags',
             '+genpts',
             '-i',

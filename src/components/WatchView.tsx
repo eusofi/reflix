@@ -1,5 +1,6 @@
 import Hls from 'hls.js';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   Bookmark,
@@ -53,6 +54,11 @@ import {
   getPlayableStreamUrl,
   pickPreferredPlayableStream,
 } from '../utils/stremio';
+import {
+  buildStreamCacheKey,
+  describeUnavailableStreamsError,
+  fetchStremioStreamsResilient,
+} from '../utils/stremioClient';
 import { resolveNextEpisodeTarget } from '../utils/nextEpisode';
 import {
   buildMediaDownloadFilename,
@@ -277,6 +283,9 @@ export function WatchView({
   const compatRequestInFlightRef = useRef<boolean>(false);
   const compatLastOffsetRef = useRef<number>(-1);
   const streamsAutoRetriedKeyRef = useRef<string>('');
+  const streamCacheRef = useRef<
+    Map<string, { response: StremioStreamsResponse; expiresAt: number }>
+  >(new Map());
   const latestDurationRef = useRef<number>(
     currentSourceItem.runtime ? currentSourceItem.runtime * 60 : 0
   );
@@ -513,7 +522,7 @@ export function WatchView({
     language,
   ]);
 
-  // Query enabled Stremio addons (including FenixFlix) when player is opened
+  // Query enabled Stremio addons (with client CORS fallback) when player is opened
   useEffect(() => {
     if (!playerOpen) return;
     if (enabledStreamAddons.length === 0) {
@@ -525,6 +534,26 @@ export function WatchView({
     }
 
     const requestIdentity = `${details.mediaType}:${details.id}:${season}:${episode}`;
+    const cacheKey = buildStreamCacheKey({
+      mediaType: details.mediaType,
+      tmdbId: details.id,
+      season,
+      episode,
+      addons: enabledStreamAddons,
+    });
+    const cached = streamCacheRef.current.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt && cached.response.streams.length > 0) {
+      const list = cached.response.streams;
+      setStremioStreams(list);
+      setSelectedStream(
+        pickPreferredPlayableStream(list, { includeTorrents: false }) ??
+          pickPreferredPlayableStream(list, { includeTorrents: true })
+      );
+      setStreamsFetchFailed(false);
+      setLoadingStreams(false);
+      return;
+    }
+
     let cancelled = false;
     let retryTimer: number | null = null;
     setLoadingStreams(true);
@@ -532,31 +561,27 @@ export function WatchView({
     setStremioStreams([]);
     setSelectedStream(null);
 
-    fetch('/api/stremio/streams', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        mediaType: details.mediaType,
-        tmdbId: details.id,
-        imdbId: details.imdbId,
-        title: details.title,
-        originalTitle: details.originalTitle,
-        releaseYear: details.releaseYear,
-        episodeRuntime: episodeRuntimeRef.current ?? details.runtime ?? null,
-        season,
-        episode,
-        addons: enabledStreamAddons.map((a) => ({
-          id: a.id,
-          name: a.name,
-          baseUrl: a.baseUrl,
-          idPrefixes: a.idPrefixes,
-        })),
-      }),
+    fetchStremioStreamsResilient({
+      mediaType: details.mediaType,
+      tmdbId: details.id,
+      imdbId: details.imdbId,
+      title: details.title,
+      originalTitle: details.originalTitle,
+      releaseYear: details.releaseYear,
+      episodeRuntime: episodeRuntimeRef.current ?? details.runtime ?? null,
+      season,
+      episode,
+      addons: enabledStreamAddons,
     })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
-      .then((data: StremioStreamsResponse) => {
+      .then((data) => {
         if (cancelled) return;
         const list = data.streams ?? [];
+        if (list.length > 0) {
+          streamCacheRef.current.set(cacheKey, {
+            response: data,
+            expiresAt: Date.now() + 10 * 60 * 1000,
+          });
+        }
         const hasRetryableIssue =
           list.length === 0 &&
           streamsAutoRetriedKeyRef.current !== requestIdentity;
@@ -564,7 +589,7 @@ export function WatchView({
           streamsAutoRetriedKeyRef.current = requestIdentity;
           retryTimer = window.setTimeout(() => {
             if (!cancelled) setStreamRetryNonce((n) => n + 1);
-          }, 700);
+          }, 800);
           return;
         }
         setStremioStreams(list);
@@ -580,7 +605,7 @@ export function WatchView({
           streamsAutoRetriedKeyRef.current = requestIdentity;
           retryTimer = window.setTimeout(() => {
             if (!cancelled) setStreamRetryNonce((n) => n + 1);
-          }, 700);
+          }, 800);
           return;
         }
         setStremioStreams([]);
@@ -1066,7 +1091,7 @@ export function WatchView({
     ) => {
       const rawUrl = getPlayableStreamUrl(stream);
       if (!rawUrl) {
-        setDownloadModalError('Este link não possui arquivo direto para download.');
+        setDownloadModalError('Este link não possui arquivo compatível para download.');
         return;
       }
 
@@ -1097,6 +1122,33 @@ export function WatchView({
           token,
         });
 
+        // Verify direct video URLs quickly before launching browser download so broken links report inline
+        if (stream.kind === 'direct' && !devMode) {
+          const checkController = new AbortController();
+          const checkTimer = window.setTimeout(() => checkController.abort(), 7500);
+          try {
+            const headRes = await fetch(downloadHref, {
+              method: 'HEAD',
+              signal: checkController.signal,
+            });
+            if (!headRes.ok) {
+              let msg = 'Esta fonte está indisponível no momento. Tente outra opção abaixo.';
+              if (headRes.status === 415) {
+                msg = 'Este link retornou uma página em vez de vídeo. Escolha outra opção abaixo.';
+              }
+              throw new Error(msg);
+            }
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') {
+              // Proceed with direct navigation if HEAD probe timed out
+            } else if (err instanceof Error && /indisponível|página/i.test(err.message)) {
+              throw err;
+            }
+          } finally {
+            window.clearTimeout(checkTimer);
+          }
+        }
+
         const anchor = document.createElement('a');
         anchor.href = downloadHref;
         anchor.download = filename;
@@ -1107,7 +1159,9 @@ export function WatchView({
         anchor.remove();
 
         setDownloadStartedMessage(
-          `Download iniciado (${filename}). Acompanhe na barra de downloads do dispositivo.`
+          stream.kind === 'torrent'
+            ? `Conectando aos peers e iniciando download (${filename}).`
+            : `Download iniciado (${filename}). Acompanhe na barra de downloads do dispositivo.`
         );
       } catch (err) {
         setDownloadModalError(
@@ -1122,6 +1176,7 @@ export function WatchView({
     [
       details.mediaType,
       details.releaseYear,
+      devMode,
       ensureSoloProxyToken,
     ]
   );
@@ -1131,6 +1186,7 @@ export function WatchView({
       season?: number;
       episode?: number;
       episodeName?: string;
+      forceRefresh?: boolean;
     }) => {
       if (!isVip) {
         setVipPromptOpen(true);
@@ -1159,7 +1215,7 @@ export function WatchView({
         details.mediaType === 'movie' ||
         (targetSeason === season && targetEpisode === episode);
 
-      if (matchesActiveSelection && stremioStreams.length > 0) {
+      if (!opts?.forceRefresh && matchesActiveSelection && stremioStreams.length > 0) {
         const ranked = getDownloadableStreams(stremioStreams);
         if (ranked.length > 0) {
           setDownloadModalStreams(ranked);
@@ -1169,68 +1225,81 @@ export function WatchView({
       }
 
       const downloadAddons = pickDownloadSourceAddons(enabledStreamAddons);
+      const cacheKey = buildStreamCacheKey({
+        mediaType: details.mediaType,
+        tmdbId: details.id,
+        season: targetSeason ?? 1,
+        episode: targetEpisode ?? 1,
+        addons: downloadAddons,
+      });
+
+      if (!opts?.forceRefresh) {
+        const cached = streamCacheRef.current.get(cacheKey);
+        if (cached && Date.now() < cached.expiresAt) {
+          const cachedRanked = getDownloadableStreams(cached.response.streams);
+          if (cachedRanked.length > 0) {
+            setDownloadModalStreams(cachedRanked);
+            setLoadingDownloadModal(false);
+            return;
+          }
+        }
+      }
+
+      if (downloadAddons.length === 0) {
+        if (devMode && previewStreams && previewStreams.length > 0) {
+          setDownloadModalStreams(getDownloadableStreams(previewStreams));
+        } else {
+          setDownloadModalStreams([]);
+          setDownloadModalError(
+            'Nenhuma addon de streaming está ativa nas configurações.'
+          );
+        }
+        setLoadingDownloadModal(false);
+        return;
+      }
 
       setLoadingDownloadModal(true);
       setDownloadModalStreams([]);
 
-      const queryFenixStreams = async (): Promise<StremioStreamsResponse> => {
-        const res = await fetch('/api/stremio/streams', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mediaType: details.mediaType,
-            tmdbId: details.id,
-            imdbId: details.imdbId,
-            title: details.title,
-            originalTitle: details.originalTitle,
-            releaseYear: details.releaseYear,
-            episodeRuntime: matchedEp?.runtime ?? details.runtime ?? null,
-            season: targetSeason ?? 1,
-            episode: targetEpisode ?? 1,
-            addons: downloadAddons.map((a) => ({
-              id: a.id,
-              name: a.name,
-              baseUrl: a.baseUrl,
-              idPrefixes: a.idPrefixes,
-            })),
-          }),
-        });
-        return (await res.json()) as StremioStreamsResponse;
-      };
-
       try {
-        let data = await queryFenixStreams();
-        let ranked = getDownloadableStreams(data.streams ?? []);
-        const isRateLimited = (list?: StremioStreamsResponse['statuses']) =>
-          Boolean(list?.some((s) => /limite|requisi/i.test(s.error || '')));
+        const data = await fetchStremioStreamsResilient({
+          mediaType: details.mediaType,
+          tmdbId: details.id,
+          imdbId: details.imdbId,
+          title: details.title,
+          originalTitle: details.originalTitle,
+          releaseYear: details.releaseYear,
+          episodeRuntime: matchedEp?.runtime ?? details.runtime ?? null,
+          season: targetSeason ?? 1,
+          episode: targetEpisode ?? 1,
+          addons: downloadAddons,
+        });
 
-        if (ranked.length === 0 && isRateLimited(data.statuses)) {
-          await new Promise((resolve) => window.setTimeout(resolve, 950));
-          data = await queryFenixStreams();
-          ranked = getDownloadableStreams(data.streams ?? []);
+        const ranked = getDownloadableStreams(data.streams ?? []);
+        if (data.streams.length > 0) {
+          streamCacheRef.current.set(cacheKey, {
+            response: data,
+            expiresAt: Date.now() + 10 * 60 * 1000,
+          });
+          if (matchesActiveSelection && stremioStreams.length === 0) {
+            setStremioStreams(data.streams);
+          }
         }
 
         if (ranked.length > 0) {
           setDownloadModalStreams(ranked);
         } else if (devMode && previewStreams && previewStreams.length > 0) {
           setDownloadModalStreams(getDownloadableStreams(previewStreams));
-        } else if (isRateLimited(data.statuses)) {
-          setDownloadModalStreams([]);
-          setDownloadModalError(
-            'A addon FenixFlix atingiu o limite temporário de requisições. Aguarde alguns segundos e tente novamente.'
-          );
         } else {
           setDownloadModalStreams([]);
-          setDownloadModalError(
-            'Nenhuma fonte da addon FenixFlix disponível para download neste título ou episódio.'
-          );
+          setDownloadModalError(describeUnavailableStreamsError(data.statuses));
         }
       } catch {
         if (devMode && previewStreams && previewStreams.length > 0) {
           setDownloadModalStreams(getDownloadableStreams(previewStreams));
         } else {
           setDownloadModalError(
-            'Não foi possível buscar fontes da addon FenixFlix agora.'
+            'Não foi possível buscar fontes de download nas addons instaladas agora.'
           );
         }
       } finally {
@@ -2382,197 +2451,220 @@ export function WatchView({
         </button>
       </div>
 
-      {/* VIP Exclusive Download Prompt Modal */}
-      {vipPromptOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setVipPromptOpen(false);
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="vip-download-modal-title"
-            data-testid="vip-download-modal"
-            className="relative w-full max-w-md overflow-hidden rounded-3xl border border-white/20 bg-[#14161f]/92 p-6 text-center text-white shadow-[0_24px_64px_rgba(0,0,0,0.85)] backdrop-blur-2xl"
+      {/* VIP Exclusive Download Prompt Modal (portaled above header stacking context) */}
+      {vipPromptOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/75 p-3 backdrop-blur-md sm:p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setVipPromptOpen(false);
+            }}
           >
-            <button
-              type="button"
-              onClick={() => setVipPromptOpen(false)}
-              aria-label="Fechar aviso VIP"
-              className="absolute right-4 top-4 inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white/80 transition-colors hover:bg-white/[0.16] hover:text-white"
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="vip-download-modal-title"
+              data-testid="vip-download-modal"
+              className="relative max-h-[calc(100dvh-1.5rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-white/20 bg-[#14161f]/95 p-5 text-center text-white shadow-[0_24px_64px_rgba(0,0,0,0.85)] backdrop-blur-2xl sm:rounded-3xl sm:p-6"
             >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/15 text-amber-300 shadow-[0_8px_24px_rgba(245,158,11,0.25)]">
-              <Crown className="h-7 w-7" aria-hidden="true" />
-            </div>
-
-            <h2
-              id="vip-download-modal-title"
-              className="font-display mt-4 text-xl font-bold tracking-tight text-white"
-            >
-              Download exclusivo para VIPs
-            </h2>
-
-            <p className="mt-2.5 text-sm leading-relaxed text-white/75">
-              O download direto de filmes e episódios para o armazenamento do dispositivo é um benefício exclusivo do plano VIP.
-            </p>
-
-            {userEmail && (
-              <p className="mt-3 rounded-xl border border-white/10 bg-white/[0.05] px-3 py-2 font-mono text-xs text-white/85">
-                Conta atual: {userEmail}
-              </p>
-            )}
-
-            <p className="mt-3 text-xs text-white/60">
-              Após adquirir um plano VIP, solicite ao administrador a liberação no seu e-mail Google.
-            </p>
-
-            <button
-              type="button"
-              onClick={() => setVipPromptOpen(false)}
-              className="mt-5 inline-flex h-11 w-full items-center justify-center rounded-full bg-white px-6 text-sm font-semibold text-[#111317] shadow-lg transition-colors hover:bg-white/90"
-            >
-              Entendi
-            </button>
-          </section>
-        </div>
-      )}
-
-      {/* VIP Download File / Quality Picker Modal */}
-      {downloadModalTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setDownloadModalTarget(null);
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="download-picker-modal-title"
-            data-testid="download-picker-modal"
-            className="relative flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/20 bg-[#14161f]/94 text-white shadow-[0_24px_64px_rgba(0,0,0,0.85)] backdrop-blur-2xl"
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-white/10 px-6 py-4">
-              <div className="min-w-0">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
-                  <Crown className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Download VIP</span>
-                </span>
-                <h2
-                  id="download-picker-modal-title"
-                  className="font-display mt-0.5 truncate text-lg font-bold text-white"
-                >
-                  {downloadModalTarget.title}
-                </h2>
-                {downloadModalTarget.season !== undefined &&
-                  downloadModalTarget.episode !== undefined && (
-                    <p className="mt-0.5 truncate text-xs text-white/70">
-                      Temporada {downloadModalTarget.season} · Episódio{' '}
-                      {downloadModalTarget.episode}
-                      {downloadModalTarget.episodeName
-                        ? ` — ${downloadModalTarget.episodeName}`
-                        : ''}
-                    </p>
-                  )}
-              </div>
-
               <button
                 type="button"
-                onClick={() => setDownloadModalTarget(null)}
-                aria-label="Fechar opções de download"
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white/80 transition-colors hover:bg-white/[0.16] hover:text-white"
+                onClick={() => setVipPromptOpen(false)}
+                aria-label="Fechar aviso VIP"
+                className="absolute right-3.5 top-3.5 inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white/80 transition-colors hover:bg-white/[0.16] hover:text-white sm:right-4 sm:top-4"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
-            </div>
 
-            <div className="flex-1 space-y-3 overflow-y-auto p-6">
-              {downloadStartedMessage && (
-                <div
-                  role="status"
-                  className="rounded-2xl border border-emerald-400/35 bg-emerald-500/15 px-4 py-3 text-xs font-medium text-emerald-200"
-                >
-                  {downloadStartedMessage}
-                </div>
-              )}
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/15 text-amber-300 shadow-[0_8px_24px_rgba(245,158,11,0.25)]">
+                <Crown className="h-7 w-7" aria-hidden="true" />
+              </div>
 
-              {downloadModalError && (
-                <div
-                  role="alert"
-                  className="rounded-2xl border border-red-400/30 bg-red-500/15 px-4 py-3 text-xs font-medium text-red-200"
-                >
-                  {downloadModalError}
-                </div>
-              )}
+              <h2
+                id="vip-download-modal-title"
+                className="font-display mt-4 text-xl font-bold tracking-tight text-white"
+              >
+                Download exclusivo para VIPs
+              </h2>
 
-              {loadingDownloadModal ? (
-                <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
-                  <Loader2 className="h-7 w-7 animate-spin text-white/85" />
-                  <p className="text-xs text-white/70">
-                    Buscando arquivos disponíveis para download...
-                  </p>
-                </div>
-              ) : downloadModalStreams.length === 0 ? (
-                <p className="py-6 text-center text-sm text-white/70">
-                  Nenhuma fonte compatível para download foi encontrada no momento.
+              <p className="mt-2.5 text-sm leading-relaxed text-white/75">
+                O download direto de filmes e episódios para o armazenamento do dispositivo é um benefício exclusivo do plano VIP.
+              </p>
+
+              {userEmail && (
+                <p className="mt-3 break-all rounded-xl border border-white/10 bg-white/[0.05] px-3 py-2 font-mono text-xs text-white/85">
+                  Conta atual: {userEmail}
                 </p>
-              ) : (
-                <ul className="space-y-2.5">
-                  {downloadModalStreams.map((stream) => {
-                    const isBusy = downloadingStreamUid === stream.uid;
-                    return (
-                      <li key={stream.uid}>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          data-testid={`download-stream-option-${stream.uid}`}
-                          onClick={() =>
-                            void triggerStreamDownload(
-                              stream,
-                              downloadModalTarget
-                            )
-                          }
-                          className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/12 bg-white/[0.06] px-4 py-3 text-left transition-colors hover:border-white/30 hover:bg-white/[0.12] disabled:opacity-60"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-semibold text-white">
-                                {stream.label}
-                              </span>
-                              <span className="font-mono text-[11px] text-white/55">
-                                {stream.addonName}
-                              </span>
-                            </div>
-                            {stream.description && (
-                              <p className="mt-0.5 line-clamp-2 text-xs text-white/65">
-                                {stream.description}
-                              </p>
-                            )}
-                          </div>
-
-                          <span className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#111317]">
-                            {isBusy ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                            )}
-                            <span>{isBusy ? 'Preparando' : 'Download'}</span>
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
               )}
-            </div>
-          </section>
-        </div>
-      )}
+
+              <p className="mt-3 text-xs text-white/60">
+                Após adquirir um plano VIP, solicite ao administrador a liberação no seu e-mail Google.
+              </p>
+
+              <button
+                type="button"
+                onClick={() => setVipPromptOpen(false)}
+                className="mt-5 inline-flex h-11 w-full items-center justify-center rounded-full bg-white px-6 text-sm font-semibold text-[#111317] shadow-lg transition-colors hover:bg-white/90"
+              >
+                Entendi
+              </button>
+            </section>
+          </div>,
+          document.body
+        )}
+
+      {/* VIP Download File / Quality Picker Modal (portaled above header stacking context) */}
+      {downloadModalTarget &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/75 p-3 backdrop-blur-md sm:p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setDownloadModalTarget(null);
+            }}
+          >
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="download-picker-modal-title"
+              data-testid="download-picker-modal"
+              className="relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#14161f]/95 text-white shadow-[0_24px_64px_rgba(0,0,0,0.85)] backdrop-blur-2xl sm:max-h-[85vh] sm:rounded-3xl"
+            >
+              <div className="flex items-start justify-between gap-2.5 border-b border-white/10 px-4 py-3.5 sm:gap-3 sm:px-6 sm:py-4">
+                <div className="min-w-0 flex-1">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                    <Crown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Download VIP</span>
+                  </span>
+                  <h2
+                    id="download-picker-modal-title"
+                    className="font-display mt-0.5 truncate text-base font-bold text-white sm:text-lg"
+                  >
+                    {downloadModalTarget.title}
+                  </h2>
+                  {downloadModalTarget.season !== undefined &&
+                    downloadModalTarget.episode !== undefined && (
+                      <p className="mt-0.5 truncate text-xs text-white/70">
+                        Temporada {downloadModalTarget.season} · Episódio{' '}
+                        {downloadModalTarget.episode}
+                        {downloadModalTarget.episodeName
+                          ? ` — ${downloadModalTarget.episodeName}`
+                          : ''}
+                      </p>
+                    )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setDownloadModalTarget(null)}
+                  aria-label="Fechar opções de download"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white/80 transition-colors hover:bg-white/[0.16] hover:text-white"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-2.5 overflow-y-auto overscroll-contain p-3.5 sm:space-y-3 sm:p-6">
+                {downloadStartedMessage && (
+                  <div
+                    role="status"
+                    className="rounded-2xl border border-emerald-400/35 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-medium text-emerald-200 sm:px-4 sm:py-3"
+                  >
+                    {downloadStartedMessage}
+                  </div>
+                )}
+
+                {downloadModalError && (
+                  <div
+                    role="alert"
+                    className="rounded-2xl border border-red-400/30 bg-red-500/15 px-3.5 py-2.5 text-xs font-medium text-red-200 sm:px-4 sm:py-3"
+                  >
+                    {downloadModalError}
+                  </div>
+                )}
+
+                {loadingDownloadModal ? (
+                  <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
+                    <Loader2 className="h-7 w-7 animate-spin text-white/85" />
+                    <p className="text-xs text-white/70">
+                      Buscando arquivos disponíveis para download...
+                    </p>
+                  </div>
+                ) : downloadModalStreams.length === 0 ? (
+                  <div className="flex flex-col items-center gap-3 py-5 text-center">
+                    <p className="text-sm text-white/70">
+                      Nenhuma fonte compatível para download foi encontrada no momento.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleRequestDownload({
+                          season: downloadModalTarget.season,
+                          episode: downloadModalTarget.episode,
+                          episodeName: downloadModalTarget.episodeName,
+                          forceRefresh: true,
+                        })
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-4 text-xs font-semibold text-white transition-colors hover:bg-white/20"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Tentar novamente</span>
+                    </button>
+                  </div>
+                ) : (
+                  <ul className="space-y-2 sm:space-y-2.5">
+                    {downloadModalStreams.map((stream) => {
+                      const isBusy = downloadingStreamUid === stream.uid;
+                      return (
+                        <li key={stream.uid}>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            data-testid={`download-stream-option-${stream.uid}`}
+                            onClick={() =>
+                              void triggerStreamDownload(
+                                stream,
+                                downloadModalTarget
+                              )
+                            }
+                            className="flex w-full items-center justify-between gap-2.5 rounded-2xl border border-white/12 bg-white/[0.06] p-3 text-left transition-colors hover:border-white/30 hover:bg-white/[0.12] disabled:opacity-60 sm:gap-3 sm:px-4 sm:py-3"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                <span className="text-xs font-semibold text-white sm:text-sm">
+                                  {stream.label}
+                                </span>
+                                <span className="truncate font-mono text-[11px] text-white/55">
+                                  {stream.addonName}
+                                </span>
+                              </div>
+                              {stream.description && (
+                                <p className="mt-0.5 line-clamp-2 break-words text-[11px] leading-snug text-white/65 sm:text-xs">
+                                  {stream.description}
+                                </p>
+                              )}
+                            </div>
+
+                            <span className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-white px-3 text-xs font-semibold text-[#111317] sm:h-9 sm:px-3.5">
+                              {isBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                              <span>{isBusy ? 'Preparando' : 'Download'}</span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            </section>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
