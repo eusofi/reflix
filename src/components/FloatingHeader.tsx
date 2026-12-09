@@ -35,6 +35,7 @@ interface FloatingHeaderProps {
   onSwitchProfile?: () => void;
   onManageProfiles?: () => void;
   onSignOut?: () => void;
+  openSearchSignal?: number;
 }
 
 export function FloatingHeader({
@@ -54,6 +55,7 @@ export function FloatingHeader({
   onSwitchProfile,
   onManageProfiles,
   onSignOut,
+  openSearchSignal = 0,
 }: FloatingHeaderProps) {
   const { t } = useLanguage();
   const navItems: { id: NavSection; label: string }[] = [
@@ -94,6 +96,18 @@ export function FloatingHeader({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [searchOpen]);
+
+  useEffect(() => {
+    if (openSearchSignal <= 0) return;
+    setMobileMenuOpen(false);
+    setProfileMenuOpen(false);
+    setSearchOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const timer = window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [openSearchSignal]);
 
   useEffect(() => {
     if (!searchOpen && !profileMenuOpen) return;

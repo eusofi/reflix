@@ -136,11 +136,13 @@ export function TopTenSection({ isKids = false, onSelect }: TopTenSectionProps) 
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
-              className="relative w-[222px] shrink-0 pl-[54px] sm:w-[260px] sm:pl-[64px] lg:w-[284px] lg:pl-[70px]"
+              className="relative w-[220px] shrink-0 pl-[50px] sm:w-[258px] sm:pl-[60px] lg:w-[282px] lg:pl-[66px]"
             >
               <span
                 aria-hidden="true"
-                className="top10-rank-num pointer-events-none absolute bottom-0 left-0 z-10 select-none text-[92px] opacity-55 sm:text-[108px] lg:text-[116px]"
+                className={`top10-rank-num pointer-events-none absolute bottom-0 z-10 select-none text-[96px] opacity-55 sm:text-[112px] lg:text-[122px] ${
+                  idx === 0 ? 'left-4 sm:left-5 lg:left-6' : 'left-0.5'
+                }`}
               >
                 {idx + 1}
               </span>
@@ -164,18 +166,18 @@ export function TopTenSection({ isKids = false, onSelect }: TopTenSectionProps) 
                 key={`top10-${filter}-${getMediaKey(item)}`}
                 className={`group relative snap-start shrink-0 ${
                   isTen
-                    ? 'w-[248px] pl-[78px] sm:w-[288px] sm:pl-[90px] lg:w-[316px] lg:pl-[98px]'
-                    : 'w-[222px] pl-[54px] sm:w-[260px] sm:pl-[64px] lg:w-[284px] lg:pl-[70px]'
+                    ? 'w-[252px] pl-[82px] sm:w-[294px] sm:pl-[96px] lg:w-[322px] lg:pl-[104px]'
+                    : 'w-[220px] pl-[50px] sm:w-[258px] sm:pl-[60px] lg:w-[282px] lg:pl-[66px]'
                 }`}
               >
                 <span
                   aria-hidden="true"
-                  className={`top10-rank-num pointer-events-none absolute bottom-0 z-10 select-none tabular-nums transition-transform duration-200 ease-out group-hover:-translate-y-0.5 ${
+                  className={`top10-rank-num pointer-events-none absolute bottom-0 z-10 select-none transition-transform duration-200 ease-out group-hover:-translate-y-1 ${
                     isTen
-                      ? 'left-0 text-[74px] sm:text-[88px] lg:text-[96px]'
+                      ? 'left-0 text-[82px] tracking-[-0.065em] sm:text-[96px] lg:text-[106px]'
                       : rank === 1
-                        ? 'left-1 text-[92px] sm:text-[108px] lg:text-[116px]'
-                        : 'left-0 text-[92px] sm:text-[108px] lg:text-[116px]'
+                        ? 'left-4 text-[96px] sm:left-5 sm:text-[112px] lg:left-6 lg:text-[122px]'
+                        : 'left-0.5 text-[96px] sm:text-[112px] lg:text-[122px]'
                   }`}
                 >
                   {rank}

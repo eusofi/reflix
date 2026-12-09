@@ -55,7 +55,7 @@ export function CuratedBrowseSections({
   const [shelves, setShelves] = useState<CategoryShelfData[]>(initialShelves);
 
   const initialRecs = useMemo(
-    () => buildSeedRecommendations(kidsSafeCatalog, tasteProfile, scope, 24),
+    () => buildSeedRecommendations(kidsSafeCatalog, tasteProfile, scope, 73),
     [kidsSafeCatalog, tasteProfile, scope]
   );
   const [recommendations, setRecommendations] = useState<MediaItem[]>(initialRecs);
@@ -100,13 +100,13 @@ export function CuratedBrowseSections({
 
   useEffect(() => {
     setRecommendations(
-      buildSeedRecommendations(kidsSafeCatalog, tasteProfile, scope, 24)
+      buildSeedRecommendations(kidsSafeCatalog, tasteProfile, scope, 73)
     );
     let active = true;
     const params = new URLSearchParams();
     params.set('scope', scope);
     params.set('lang', language);
-    params.set('limit', '24');
+    params.set('limit', '73');
     if (isKids) params.set('kids', '1');
     if (topGenresKey) params.set('genres', topGenresKey);
     if (excludeKey) params.set('exclude', excludeKey);
@@ -149,21 +149,21 @@ export function CuratedBrowseSections({
   }, [recommendations]);
 
   const primarySuggestions = useMemo(
-    () => uniqueRecommendations.slice(0, 8),
+    () => uniqueRecommendations.slice(0, 12),
     [uniqueRecommendations]
   );
   const closingSuggestions = useMemo(() => {
     const usedKeys = new Set(primarySuggestions.map((m) => getMediaKey(m)));
     const combined: MediaItem[] = [];
     for (const candidate of [
-      ...uniqueRecommendations.slice(8, 16),
+      ...uniqueRecommendations.slice(12, 24),
       ...kidsSafeCatalog.filter((item) => scope === 'all' || item.mediaType === scope),
     ]) {
       const k = getMediaKey(candidate);
       if (usedKeys.has(k)) continue;
       usedKeys.add(k);
       combined.push(candidate);
-      if (combined.length >= 8) break;
+      if (combined.length >= 12) break;
     }
     return combined;
   }, [uniqueRecommendations, primarySuggestions, scope, kidsSafeCatalog]);
@@ -175,14 +175,14 @@ export function CuratedBrowseSections({
     ]);
     const combined: MediaItem[] = [];
     for (const candidate of [
-      ...uniqueRecommendations.slice(16),
+      ...uniqueRecommendations.slice(24, 36),
       ...kidsSafeCatalog.filter((item) => scope === 'all' || item.mediaType === scope),
     ]) {
       const k = getMediaKey(candidate);
       if (usedKeys.has(k)) continue;
       usedKeys.add(k);
       combined.push(candidate);
-      if (combined.length >= 8) break;
+      if (combined.length >= 12) break;
     }
     return combined;
   }, [uniqueRecommendations, primarySuggestions, closingSuggestions, scope, kidsSafeCatalog]);
@@ -198,14 +198,16 @@ export function CuratedBrowseSections({
       pool.push(candidate);
     };
 
-    // Prioritize items from deeper shelves and recommendations for rich variety at bottom
-    for (const shelf of shelves.slice(5)) {
+    for (const item of uniqueRecommendations) addCandidate(item);
+    for (const shelf of shelves.slice(3)) {
       for (const item of shelf.items) addCandidate(item);
     }
-    for (const item of uniqueRecommendations) addCandidate(item);
+    for (const shelf of shelves.slice(0, 3)) {
+      for (const item of shelf.items) addCandidate(item);
+    }
     for (const item of kidsSafeCatalog) addCandidate(item);
 
-    return pool.slice(0, 20);
+    return pool.slice(0, 73);
   }, [shelves, uniqueRecommendations, scope, kidsSafeCatalog]);
 
   const topShelves = shelves.slice(0, 3);
@@ -262,10 +264,32 @@ export function CuratedBrowseSections({
 
   const bottomDiscoveryTitle =
     scope === 'tv'
-      ? 'Mais séries recomendadas para você'
+      ? t.bottomDiscoverySeries
       : scope === 'movie'
-        ? 'Mais filmes recomendados para você'
-        : 'Sugestões de Filmes e Séries para você';
+        ? t.bottomDiscoveryMovies
+        : t.bottomDiscoveryAll;
+
+  const bottomDiscoveryShelves = useMemo(() => {
+    const slices: { id: string; title: string; start: number; end: number }[] = [
+      { id: 'discover-all', title: bottomDiscoveryTitle, start: 0, end: 19 },
+      { id: 'discover-picks', title: t.bottomDiscoveryPicks, start: 19, end: 37 },
+      { id: 'discover-marathon', title: t.bottomDiscoveryMarathon, start: 37, end: 55 },
+      { id: 'discover-gems', title: t.bottomDiscoveryHiddenGems, start: 55, end: 73 },
+    ];
+    return slices
+      .map((slice) => ({
+        id: slice.id,
+        title: slice.title,
+        items: bottomDiscoveryGridItems.slice(slice.start, slice.end),
+      }))
+      .filter((shelf) => shelf.items.length > 0);
+  }, [
+    bottomDiscoveryGridItems,
+    bottomDiscoveryTitle,
+    t.bottomDiscoveryPicks,
+    t.bottomDiscoveryMarathon,
+    t.bottomDiscoveryHiddenGems,
+  ]);
 
   return (
     <div className="space-y-10">
@@ -305,10 +329,10 @@ export function CuratedBrowseSections({
           id={`${scope}-discover-more`}
           title={
             scope === 'tv'
-              ? 'Séries recomendadas para continuar'
+              ? t.suggestionsMoreSeriesTitle
               : scope === 'movie'
-                ? 'Filmes recomendados para continuar'
-                : 'Recomendações para continuar explorando'
+                ? t.suggestionsMoreMoviesTitle
+                : t.suggestionsMoreAllTitle
           }
           items={extraBottomSuggestions}
           onPlay={onSelectMedia}
@@ -318,41 +342,50 @@ export function CuratedBrowseSections({
 
       {finalShelves.map(renderShelf)}
 
-      {bottomDiscoveryGridItems.length > 0 && (
-        <section
-          aria-labelledby={`bottom-discovery-heading-${scope}`}
-          data-testid="bottom-discovery-section"
-          className="space-y-3.5"
+      {bottomDiscoveryShelves.length > 0 && (
+        <div
+          data-testid="expanded-catalog-rails"
+          data-count={bottomDiscoveryGridItems.length}
+          className="space-y-10"
         >
-          <h2
-            id={`bottom-discovery-heading-${scope}`}
-            className="font-display text-[20px] font-bold tracking-tight text-[#1d1d1f] dark:text-[#f5f5f7] sm:text-2xl"
-          >
-            {bottomDiscoveryTitle}
-          </h2>
-
-          <EdgeFadeHorizontalRail
-            ariaLabel={bottomDiscoveryTitle}
-            showNavButtons
-            fadeMode="adaptive"
-            scrollStepPx={520}
-            trackClassName="gap-3 sm:gap-3.5"
-          >
-            {bottomDiscoveryGridItems.map((item) => (
-              <div
-                key={`bottom-rail-${scope}-${getMediaKey(item)}`}
-                className="w-[170px] shrink-0 snap-start sm:w-[208px] md:w-[226px] lg:w-[248px]"
+          {bottomDiscoveryShelves.map((shelf) => (
+            <section
+              key={`${scope}-${shelf.id}`}
+              aria-labelledby={`category-heading-${scope}-${shelf.id}`}
+              data-testid="expanded-catalog-rail"
+              className="space-y-3.5"
+            >
+              <h2
+                id={`category-heading-${scope}-${shelf.id}`}
+                className="font-display text-[20px] font-bold tracking-tight text-[#1d1d1f] dark:text-[#f5f5f7] sm:text-2xl"
               >
-                <MediaCard
-                  item={item}
-                  isSaved={watchlistKeys.has(getMediaKey(item))}
-                  onSelect={onSelectMedia}
-                  onToggleWatchlist={onToggleWatchlist}
-                />
-              </div>
-            ))}
-          </EdgeFadeHorizontalRail>
-        </section>
+                {shelf.title}
+              </h2>
+
+              <EdgeFadeHorizontalRail
+                ariaLabel={shelf.title}
+                showNavButtons
+                fadeMode="adaptive"
+                scrollStepPx={520}
+                trackClassName="gap-3 sm:gap-3.5"
+              >
+                {shelf.items.map((item) => (
+                  <div
+                    key={`cat-${scope}-${shelf.id}-${getMediaKey(item)}`}
+                    className="w-[170px] shrink-0 snap-start sm:w-[208px] md:w-[226px] lg:w-[248px]"
+                  >
+                    <MediaCard
+                      item={item}
+                      isSaved={watchlistKeys.has(getMediaKey(item))}
+                      onSelect={onSelectMedia}
+                      onToggleWatchlist={onToggleWatchlist}
+                    />
+                  </div>
+                ))}
+              </EdgeFadeHorizontalRail>
+            </section>
+          ))}
+        </div>
       )}
     </div>
   );

@@ -96,6 +96,17 @@ export interface TranslationCatalog {
   tasteProfileDetected: string;
   tasteProfileEmpty: string;
   backButton: string;
+  searchPromptQuestion: string;
+  searchPromptButton: string;
+  suggestionsMoreAllTitle: string;
+  suggestionsMoreMoviesTitle: string;
+  suggestionsMoreSeriesTitle: string;
+  bottomDiscoveryAll: string;
+  bottomDiscoveryMovies: string;
+  bottomDiscoverySeries: string;
+  bottomDiscoveryPicks: string;
+  bottomDiscoveryMarathon: string;
+  bottomDiscoveryHiddenGems: string;
   categories: Record<string, string>;
   genres: Record<number, string>;
 }
@@ -180,6 +191,17 @@ const PT_BR: TranslationCatalog = {
   tasteProfileDetected: 'Gênero favorito detectado:',
   tasteProfileEmpty: 'Assista a filmes ou séries para personalizar suas sugestões.',
   backButton: 'Voltar',
+  searchPromptQuestion: 'Não encontrou nada do seu gosto?',
+  searchPromptButton: 'Pesquisar',
+  suggestionsMoreAllTitle: 'Recomendações para continuar explorando',
+  suggestionsMoreMoviesTitle: 'Filmes recomendados para continuar',
+  suggestionsMoreSeriesTitle: 'Séries recomendadas para continuar',
+  bottomDiscoveryAll: 'Explorar todo o catálogo',
+  bottomDiscoveryMovies: 'Mais filmes para descobrir',
+  bottomDiscoverySeries: 'Mais séries para descobrir',
+  bottomDiscoveryPicks: 'Destaques em Alta',
+  bottomDiscoveryMarathon: 'Para Maratonar Hoje',
+  bottomDiscoveryHiddenGems: 'Descobertas Imperdíveis',
   categories: {
     'filmes-de-natal': 'Filmes de Natal',
     'espetaculos-de-natal': 'Espetáculos de Natal',
@@ -297,6 +319,17 @@ const EN_US: TranslationCatalog = {
   tasteProfileDetected: 'Detected favorite genre:',
   tasteProfileEmpty: 'Watch movies or series to personalize your recommendations.',
   backButton: 'Back',
+  searchPromptQuestion: "Didn't find anything you like?",
+  searchPromptButton: 'Search for it',
+  suggestionsMoreAllTitle: 'Recommendations to keep exploring',
+  suggestionsMoreMoviesTitle: 'Recommended movies to continue',
+  suggestionsMoreSeriesTitle: 'Recommended series to continue',
+  bottomDiscoveryAll: 'Explore full catalog',
+  bottomDiscoveryMovies: 'More movies to discover',
+  bottomDiscoverySeries: 'More series to discover',
+  bottomDiscoveryPicks: 'Trending Highlights',
+  bottomDiscoveryMarathon: 'Binge-Worthy Picks',
+  bottomDiscoveryHiddenGems: 'Unmissable Gems',
   categories: {
     'filmes-de-natal': 'Christmas Movies',
     'espetaculos-de-natal': 'Christmas Shows',
@@ -409,6 +442,17 @@ const ES_ES: TranslationCatalog = {
   tasteProfileDetected: 'Género favorito detectado:',
   tasteProfileEmpty: 'Mira películas o series para personalizar tus sugerencias.',
   backButton: 'Volver',
+  searchPromptQuestion: '¿No encontraste nada que te guste?',
+  searchPromptButton: 'Buscar ahora',
+  suggestionsMoreAllTitle: 'Recomendaciones para seguir explorando',
+  suggestionsMoreMoviesTitle: 'Películas recomendadas para continuar',
+  suggestionsMoreSeriesTitle: 'Series recomendadas para continuar',
+  bottomDiscoveryAll: 'Explorar todo el catálogo',
+  bottomDiscoveryMovies: 'Más películas para descubrir',
+  bottomDiscoverySeries: 'Más series para descubrir',
+  bottomDiscoveryPicks: 'Destacados en Tendencia',
+  bottomDiscoveryMarathon: 'Para Maratonear Hoy',
+  bottomDiscoveryHiddenGems: 'Joyas Imperdibles',
   categories: {
     'filmes-de-natal': 'Películas de Navidad',
     'espetaculos-de-natal': 'Series de Navidad',
@@ -519,6 +563,17 @@ const FR_FR: TranslationCatalog = {
   tasteProfileDetected: 'Genre favori détecté :',
   tasteProfileEmpty: 'Regardez des films ou séries pour personnaliser vos suggestions.',
   backButton: 'Retour',
+  searchPromptQuestion: "Vous n'avez rien trouvé à votre goût ?",
+  searchPromptButton: 'Rechercher',
+  suggestionsMoreAllTitle: 'Recommandations à explorer',
+  suggestionsMoreMoviesTitle: 'Films recommandés pour continuer',
+  suggestionsMoreSeriesTitle: 'Séries recommandées pour continuer',
+  bottomDiscoveryAll: 'Explorer tout le catalogue',
+  bottomDiscoveryMovies: 'Plus de films à découvrir',
+  bottomDiscoverySeries: 'Plus de séries à découvrir',
+  bottomDiscoveryPicks: 'Sélections du Moment',
+  bottomDiscoveryMarathon: 'À Regarder Sans Modération',
+  bottomDiscoveryHiddenGems: 'Pépites à Découvrir',
   categories: {
     'filmes-de-natal': 'Films de Noël',
     'espetaculos-de-natal': 'Séries de Noël',
@@ -604,6 +659,14 @@ const DE_DE: TranslationCatalog = {
   tasteProfileDetected: 'Erkanntes Lieblingsgenre:',
   tasteProfileEmpty: 'Schauen Sie Filme oder Serien für persönliche Empfehlungen.',
   backButton: 'Zurück',
+  searchPromptQuestion: 'Nichts Passendes gefunden?',
+  searchPromptButton: 'Danach suchen',
+  bottomDiscoveryAll: 'Gesamten Katalog entdecken',
+  bottomDiscoveryMovies: 'Weitere Filme entdecken',
+  bottomDiscoverySeries: 'Weitere Serien entdecken',
+  bottomDiscoveryPicks: 'Aktuelle Highlights',
+  bottomDiscoveryMarathon: 'Perfekt für den Marathon',
+  bottomDiscoveryHiddenGems: 'Besondere Empfehlungen',
   categories: {
     'filmes-de-natal': 'Weihnachtsfilme',
     'espetaculos-de-natal': 'Weihnachtsserien',
@@ -677,6 +740,14 @@ const IT_IT: TranslationCatalog = {
   tasteProfileDetected: 'Genere preferito rilevato:',
   tasteProfileEmpty: 'Guarda film o serie per personalizzare i suggerimenti.',
   backButton: 'Indietro',
+  searchPromptQuestion: 'Non hai trovato nulla che ti piaccia?',
+  searchPromptButton: 'Cerca ora',
+  bottomDiscoveryAll: 'Esplora tutto il catalogo',
+  bottomDiscoveryMovies: 'Altri film da scoprire',
+  bottomDiscoverySeries: 'Altre serie da scoprire',
+  bottomDiscoveryPicks: 'In Tendenza Oggi',
+  bottomDiscoveryMarathon: 'Perfetti per una Maratona',
+  bottomDiscoveryHiddenGems: 'Perle Imperdibili',
   categories: {
     'filmes-de-natal': 'Film di Natale',
     'espetaculos-de-natal': 'Serie di Natale',
@@ -748,6 +819,14 @@ const JA_JP: TranslationCatalog = {
   tasteProfileDetected: '検出された好みのジャンル:',
   tasteProfileEmpty: '作品を視聴すると好みに合わせたおすすめが表示されます。',
   backButton: '戻る',
+  searchPromptQuestion: 'お気に入りの作品が見つかりませんか？',
+  searchPromptButton: '検索する',
+  bottomDiscoveryAll: 'カタログをすべて見る',
+  bottomDiscoveryMovies: 'もっと映画を探す',
+  bottomDiscoverySeries: 'もっとシリーズを探す',
+  bottomDiscoveryPicks: '注目の話題作',
+  bottomDiscoveryMarathon: '一気見におすすめ',
+  bottomDiscoveryHiddenGems: '隠れた名作',
   categories: {
     'filmes-de-natal': 'クリスマス映画',
     'espetaculos-de-natal': 'クリスマス番組',
@@ -820,6 +899,14 @@ const KO_KR: TranslationCatalog = {
   tasteProfileDetected: '감지된 선호 장르:',
   tasteProfileEmpty: '영화나 시리즈를 시청하면 맞춤 추천이 생성됩니다.',
   backButton: '뒤로',
+  searchPromptQuestion: '마음에 드는 작품을 찾지 못하셨나요?',
+  searchPromptButton: '검색하기',
+  bottomDiscoveryAll: '전체 카탈로그 탐색',
+  bottomDiscoveryMovies: '더 많은 영화 보기',
+  bottomDiscoverySeries: '더 많은 시리즈 보기',
+  bottomDiscoveryPicks: '지금 뜨는 추천작',
+  bottomDiscoveryMarathon: '정주행 추천 컬렉션',
+  bottomDiscoveryHiddenGems: '놓치기 아까운 명작',
   categories: {
     'filmes-de-natal': '크리스마스 영화',
     'espetaculos-de-natal': '크리스마스 시리즈',
@@ -891,6 +978,14 @@ const RU_RU: TranslationCatalog = {
   tasteProfileDetected: 'Любимый жанр:',
   tasteProfileEmpty: 'Смотрите фильмы и сериалы, чтобы настроить рекомендации.',
   backButton: 'Назад',
+  searchPromptQuestion: 'Не нашли ничего по вкусу?',
+  searchPromptButton: 'Найти через поиск',
+  bottomDiscoveryAll: 'Весь каталог',
+  bottomDiscoveryMovies: 'Ещё фильмы для вас',
+  bottomDiscoverySeries: 'Ещё сериалы для вас',
+  bottomDiscoveryPicks: 'Популярное сейчас',
+  bottomDiscoveryMarathon: 'Для марафона сегодня',
+  bottomDiscoveryHiddenGems: 'Непропущенные находки',
   categories: {
     'filmes-de-natal': 'Рождественские фильмы',
     'espetaculos-de-natal': 'Рождественские шоу',
@@ -962,6 +1057,14 @@ const ZH_CN: TranslationCatalog = {
   tasteProfileDetected: '识别到的偏好类型：',
   tasteProfileEmpty: '观看电影或剧集后，将为您推荐同类型作品。',
   backButton: '返回',
+  searchPromptQuestion: '没有找到喜欢的内容？',
+  searchPromptButton: '立即搜索',
+  bottomDiscoveryAll: '探索完整片库',
+  bottomDiscoveryMovies: '发现更多电影',
+  bottomDiscoverySeries: '发现更多剧集',
+  bottomDiscoveryPicks: '热门精选推荐',
+  bottomDiscoveryMarathon: '今日连看片单',
+  bottomDiscoveryHiddenGems: '不容错过的佳作',
   categories: {
     'filmes-de-natal': '圣诞电影',
     'espetaculos-de-natal': '圣诞剧集',

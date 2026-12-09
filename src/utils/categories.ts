@@ -177,7 +177,7 @@ export function buildSeedCategoryShelves(
     };
   });
 
-  const deduplicated = deduplicateCategoryShelves(rawShelves, 12, 4);
+  const deduplicated = deduplicateCategoryShelves(rawShelves, 18, 6);
   return isKids
     ? filterKidsCategoryShelves(deduplicated, effectiveCatalog)
     : deduplicated;

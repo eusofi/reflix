@@ -52,12 +52,14 @@ test('computeEdgeFadeMetrics detects scroll edges and swipe progress accurately'
   assert.equal(atEnd.progress, 1);
 });
 
-test('splitSeedIntoPlatformSections and buildCollageTiles return exclusive media per platform', () => {
+test('splitSeedIntoPlatformSections and buildCollageTiles return rich expanded media per platform', () => {
   for (const p of STREAMING_PLATFORMS) {
     const sections = splitSeedIntoPlatformSections(p.slug);
-    assert.ok(sections.originals.length > 0);
-    assert.ok(sections.explore.length >= 6);
-    const collage = buildCollageTiles(sections.explore, 12);
-    assert.equal(collage.length, 12);
+    assert.ok(sections.originals.length >= 6);
+    assert.ok(sections.highlights.length >= 3);
+    assert.ok(sections.explore.length >= 16);
+    const collage = buildCollageTiles(sections.explore, 15);
+    assert.equal(collage.length, 15);
   }
 });
+

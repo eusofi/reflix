@@ -22,6 +22,7 @@ import {
   saveTasteProfile,
   type TasteProfile,
 } from '../utils/tasteProfile';
+import { CatalogSearchPrompt } from './CatalogSearchPrompt';
 import { ContinueWatchingSection } from './ContinueWatchingSection';
 import { CuratedBrowseSections } from './CuratedBrowseSections';
 import { FeaturedSpotlight } from './FeaturedSpotlight';
@@ -121,6 +122,7 @@ export function DevCatalogPreview() {
   const [tasteProfile, setTasteProfile] = useState<TasteProfile>(() =>
     loadTasteProfile()
   );
+  const [openSearchSignal, setOpenSearchSignal] = useState<number>(0);
   const tasteRecordedKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -288,6 +290,7 @@ export function DevCatalogPreview() {
         onOpenSettings={() => setSettingsOpen(true)}
         addonsCount={installedAddons.filter((a) => a.enabled).length}
         watchlistCount={watchlist.length}
+        openSearchSignal={openSearchSignal}
       />
 
       <main className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 flex-col justify-between px-3.5 pt-4 pb-8 sm:px-6 lg:px-8">
@@ -358,15 +361,20 @@ export function DevCatalogPreview() {
             )}
 
             {activeSection !== 'watchlist' && debouncedQuery.length === 0 && (
-              <CuratedBrowseSections
-                scope={categoryScope}
-                tasteProfile={tasteProfile}
-                watchlistKeys={watchlistKeys}
-                isKids={isKidsPreview}
-                onSelectMedia={handleOpenMedia}
-                onMoreInfo={(item) => setInfoModalItem(item)}
-                onToggleWatchlist={toggleWatchlist}
-              />
+              <>
+                <CuratedBrowseSections
+                  scope={categoryScope}
+                  tasteProfile={tasteProfile}
+                  watchlistKeys={watchlistKeys}
+                  isKids={isKidsPreview}
+                  onSelectMedia={handleOpenMedia}
+                  onMoreInfo={(item) => setInfoModalItem(item)}
+                  onToggleWatchlist={toggleWatchlist}
+                />
+                <CatalogSearchPrompt
+                  onOpenSearch={() => setOpenSearchSignal((n) => n + 1)}
+                />
+              </>
             )}
 
             {showGridSection && (

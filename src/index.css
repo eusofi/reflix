@@ -5,6 +5,7 @@
   :root {
     --font-brand: 'Orbitron', 'Plus Jakarta Sans', sans-serif;
     --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-rank: 'Urbanist', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
@@ -209,23 +210,63 @@ html.dark .glass-active-pill,
     inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
-/* Sculpted Top 10 Rank Numerals */
+/* Minimalist Clean Transparent Top 10 Rank Numerals (zero stroke break artifacts) */
 .top10-rank-num {
-  font-family: var(--font-display);
-  font-weight: 800;
-  line-height: 0.82;
-  letter-spacing: -0.05em;
+  font-family: var(--font-rank);
+  font-weight: 600;
+  font-variant-numeric: lining-nums tabular-nums;
+  line-height: 0.78;
+  letter-spacing: -0.045em;
   color: transparent;
-  background-image: linear-gradient(180deg, rgba(29, 29, 31, 0.22) 0%, rgba(29, 29, 31, 0.05) 100%);
+  background-image: linear-gradient(
+    180deg,
+    rgba(15, 23, 42, 0.28) 0%,
+    rgba(15, 23, 42, 0.14) 55%,
+    rgba(15, 23, 42, 0.04) 100%
+  );
   -webkit-background-clip: text;
   background-clip: text;
-  -webkit-text-stroke: 2px rgba(29, 29, 31, 0.38);
+  -webkit-text-stroke: 0;
+  filter: drop-shadow(0 6px 14px rgba(15, 23, 42, 0.08));
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease;
+}
+
+.group:hover .top10-rank-num {
+  background-image: linear-gradient(
+    180deg,
+    rgba(15, 23, 42, 0.42) 0%,
+    rgba(15, 23, 42, 0.20) 55%,
+    rgba(15, 23, 42, 0.06) 100%
+  );
+  filter: drop-shadow(0 10px 20px rgba(15, 23, 42, 0.14));
 }
 
 html.dark .top10-rank-num,
 .platform-theme-dark .top10-rank-num {
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.03) 100%);
-  -webkit-text-stroke: 2px rgba(255, 255, 255, 0.34);
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.16) 55%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+  -webkit-text-stroke: 0;
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.45));
+}
+
+html.dark .group:hover .top10-rank-num,
+.platform-theme-dark .group:hover .top10-rank-num {
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.48) 0%,
+    rgba(255, 255, 255, 0.24) 55%,
+    rgba(255, 255, 255, 0.07) 100%
+  );
+  filter:
+    drop-shadow(0 10px 24px rgba(0, 0, 0, 0.58))
+    drop-shadow(0 0 14px rgba(255, 255, 255, 0.12));
 }
 
 .spotlight-title-logo {
@@ -316,14 +357,16 @@ html.dark .mirror-shimmer-overlay::after,
   }
 
   .apple-glass-interactive,
-  .apple-glass-card {
+  .apple-glass-card,
+  .top10-rank-num {
     transition: none;
   }
 
   .apple-glass-interactive:hover:not(:disabled),
   .apple-glass-interactive:active:not(:disabled),
   .apple-glass-card:hover,
-  .apple-glass-card:active {
+  .apple-glass-card:active,
+  .group:hover .top10-rank-num {
     transform: none;
   }
 }

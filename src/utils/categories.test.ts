@@ -62,3 +62,10 @@ test('deduplicateCategoryShelves avoids repeating titles across adjacent categor
   assert.equal(result[1].items.length, 6);
   assert.ok(secondKeys.every((key) => !firstKeys.has(key)));
 });
+
+test('CURATED_CATALOG contains at least 73 unique movies and series', () => {
+  const uniqueKeys = new Set(CURATED_CATALOG.map((item) => getMediaKey(item)));
+  assert.ok(CURATED_CATALOG.length >= 73);
+  assert.ok(uniqueKeys.size >= 73);
+});
+

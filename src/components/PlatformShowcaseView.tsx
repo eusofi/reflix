@@ -65,7 +65,7 @@ export function PlatformShowcaseView({
   const [ambientPaused, setAmbientPaused] = useState<boolean>(false);
 
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo(0, 0);
   }, [platform.slug]);
 
   useEffect(() => {
@@ -118,15 +118,15 @@ export function PlatformShowcaseView({
       data-platform-bg={platform.pageBgColor}
       className="relative pb-24"
     >
-      {/* Full-Bleed Tilted Poster Collage Hero seamlessly dissolving into platform.pageBgColor (zero horizontal color seam) */}
-      <div className="relative -mx-3.5 -mt-4 overflow-hidden sm:-mx-6 lg:-mx-8">
-        <div className="relative min-h-[340px] w-full overflow-hidden sm:min-h-[390px] lg:min-h-[430px]">
+      {/* Full-Bleed Tilted Poster Collage Hero seamlessly bleeding behind the floating header and dissolving into platform.pageBgColor */}
+      <div className="relative -mx-3.5 -mt-[90px] overflow-hidden sm:-mx-6 lg:-mx-8">
+        <div className="relative min-h-[420px] w-full overflow-hidden sm:min-h-[470px] lg:min-h-[510px]">
           {/* Subtle top platform ambient glow behind collage */}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0"
             style={{
-              background: `radial-gradient(ellipse 85% 60% at 50% 25%, ${platform.heroGlowColor} 0%, transparent 72%)`,
+              background: `radial-gradient(ellipse 85% 60% at 50% 28%, ${platform.heroGlowColor} 0%, transparent 72%)`,
             }}
           />
 
@@ -178,12 +178,12 @@ export function PlatformShowcaseView({
             </div>
           </motion.div>
 
-          {/* Atmospheric vignettes fading 100% seamlessly into platform.pageBgColor */}
+          {/* Atmospheric vignettes fading 100% seamlessly at top (below header) and bottom into platform.pageBgColor */}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0"
             style={{
-              background: `linear-gradient(to bottom, ${platform.pageBgColor}99 0%, transparent 24%, transparent 45%, ${platform.pageBgColor}99 72%, ${platform.pageBgColor} 100%)`,
+              background: `linear-gradient(to bottom, ${platform.pageBgColor} 0%, ${platform.pageBgColor}d9 14%, ${platform.pageBgColor}66 29%, transparent 45%, transparent 52%, ${platform.pageBgColor}a6 75%, ${platform.pageBgColor} 100%)`,
             }}
           />
           <div
@@ -195,7 +195,7 @@ export function PlatformShowcaseView({
           />
 
           {/* Centered Floating Rounded Emblem Badge */}
-          <div className="pointer-events-none absolute left-1/2 top-[34%] z-10 -translate-x-1/2 -translate-y-1/2 sm:top-[38%]">
+          <div className="pointer-events-none absolute left-1/2 top-[43%] z-10 -translate-x-1/2 -translate-y-1/2 sm:top-[46%]">
             <div
               onContextMenu={preventImageSaveEvent}
               onDragStart={preventImageSaveEvent}
@@ -226,7 +226,7 @@ export function PlatformShowcaseView({
           </div>
 
           {/* Bottom Bar: Official SVG Wordmark Bottom-Left + Ambient Toggle Bottom-Right */}
-          <div className="relative z-10 mx-auto flex min-h-[340px] max-w-[1440px] items-end justify-between gap-4 px-5 pb-6 pt-36 sm:min-h-[390px] sm:px-8 sm:pb-8 lg:min-h-[430px]">
+          <div className="relative z-10 mx-auto flex min-h-[420px] max-w-[1440px] items-end justify-between gap-4 px-5 pb-6 pt-52 sm:min-h-[470px] sm:px-8 sm:pb-8 sm:pt-56 lg:min-h-[510px]">
             <div className="min-w-0">
               <h1 className="sr-only">{platform.name}</h1>
               <img

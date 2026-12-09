@@ -18,6 +18,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { CatalogSearchPrompt } from './components/CatalogSearchPrompt';
 import { ContinueWatchingSection } from './components/ContinueWatchingSection';
 import { CuratedBrowseSections } from './components/CuratedBrowseSections';
 import { DevCatalogPreview } from './components/DevCatalogPreview';
@@ -202,6 +203,7 @@ export default function App() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<
     'addons' | 'access'
   >('addons');
+  const [openSearchSignal, setOpenSearchSignal] = useState<number>(0);
   const [activePlayback, setActivePlayback] = useState<{
     item: MediaItem;
     season?: number;
@@ -1365,6 +1367,7 @@ export default function App() {
           onSignOut={() => {
             void handleSignOut();
           }}
+          openSearchSignal={openSearchSignal}
         />
 
         <main className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 flex-col justify-between px-3.5 pt-4 pb-8 sm:px-6 lg:px-8">
@@ -1464,21 +1467,26 @@ export default function App() {
                 )}
 
                 {activeSection !== 'watchlist' && debouncedQuery.length === 0 && (
-                  <CuratedBrowseSections
-                    scope={
-                      activeSection === 'movie'
-                        ? 'movie'
-                        : activeSection === 'tv'
-                          ? 'tv'
-                          : 'all'
-                    }
-                    tasteProfile={tasteProfile}
-                    watchlistKeys={watchlistKeys}
-                    isKids={isKidsProfile}
-                    onSelectMedia={handleOpenMedia}
-                    onMoreInfo={(item) => setInfoModalItem(item)}
-                    onToggleWatchlist={toggleWatchlist}
-                  />
+                  <>
+                    <CuratedBrowseSections
+                      scope={
+                        activeSection === 'movie'
+                          ? 'movie'
+                          : activeSection === 'tv'
+                            ? 'tv'
+                            : 'all'
+                      }
+                      tasteProfile={tasteProfile}
+                      watchlistKeys={watchlistKeys}
+                      isKids={isKidsProfile}
+                      onSelectMedia={handleOpenMedia}
+                      onMoreInfo={(item) => setInfoModalItem(item)}
+                      onToggleWatchlist={toggleWatchlist}
+                    />
+                    <CatalogSearchPrompt
+                      onOpenSearch={() => setOpenSearchSignal((n) => n + 1)}
+                    />
+                  </>
                 )}
 
                 {showGridSection && (
