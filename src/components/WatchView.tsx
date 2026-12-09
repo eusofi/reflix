@@ -1,4 +1,5 @@
 import Hls from 'hls.js';
+import { motion } from 'motion/react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -283,6 +284,7 @@ export function WatchView({
   const compatRequestInFlightRef = useRef<boolean>(false);
   const compatLastOffsetRef = useRef<number>(-1);
   const streamsAutoRetriedKeyRef = useRef<string>('');
+  const lastConsumedRetryNonceRef = useRef<number>(0);
   const streamCacheRef = useRef<
     Map<string, { response: StremioStreamsResponse; expiresAt: number }>
   >(new Map());
@@ -537,21 +539,28 @@ export function WatchView({
     const cacheKey = buildStreamCacheKey({
       mediaType: details.mediaType,
       tmdbId: details.id,
+      imdbId: details.imdbId,
       season,
       episode,
       addons: enabledStreamAddons,
     });
-    const cached = streamCacheRef.current.get(cacheKey);
-    if (cached && Date.now() < cached.expiresAt && cached.response.streams.length > 0) {
-      const list = cached.response.streams;
-      setStremioStreams(list);
-      setSelectedStream(
-        pickPreferredPlayableStream(list, { includeTorrents: false }) ??
-          pickPreferredPlayableStream(list, { includeTorrents: true })
-      );
-      setStreamsFetchFailed(false);
-      setLoadingStreams(false);
-      return;
+    const isManualReload = streamRetryNonce !== lastConsumedRetryNonceRef.current;
+    if (isManualReload) {
+      lastConsumedRetryNonceRef.current = streamRetryNonce;
+      streamCacheRef.current.delete(cacheKey);
+    } else {
+      const cached = streamCacheRef.current.get(cacheKey);
+      if (cached && Date.now() < cached.expiresAt && cached.response.streams.length > 0) {
+        const list = cached.response.streams;
+        setStremioStreams(list);
+        setSelectedStream(
+          pickPreferredPlayableStream(list, { includeTorrents: false }) ??
+            pickPreferredPlayableStream(list, { includeTorrents: true })
+        );
+        setStreamsFetchFailed(false);
+        setLoadingStreams(false);
+        return;
+      }
     }
 
     let cancelled = false;
@@ -572,18 +581,24 @@ export function WatchView({
       season,
       episode,
       addons: enabledStreamAddons,
+      bypassCache: isManualReload,
     })
       .then((data) => {
         if (cancelled) return;
         const list = data.streams ?? [];
-        if (list.length > 0) {
+        const fenixHadError = (data.statuses ?? []).some(
+          (st) =>
+            (st.addonId === 'com.fenixflix' || /fenix/i.test(st.addonName)) &&
+            st.status === 'error'
+        );
+        if (list.length > 0 && !fenixHadError) {
           streamCacheRef.current.set(cacheKey, {
             response: data,
             expiresAt: Date.now() + 10 * 60 * 1000,
           });
         }
         const hasRetryableIssue =
-          list.length === 0 &&
+          (list.length === 0 || fenixHadError) &&
           streamsAutoRetriedKeyRef.current !== requestIdentity;
         if (hasRetryableIssue) {
           streamsAutoRetriedKeyRef.current = requestIdentity;
@@ -1228,6 +1243,7 @@ export function WatchView({
       const cacheKey = buildStreamCacheKey({
         mediaType: details.mediaType,
         tmdbId: details.id,
+        imdbId: details.imdbId,
         season: targetSeason ?? 1,
         episode: targetEpisode ?? 1,
         addons: downloadAddons,
@@ -1415,9 +1431,10 @@ export function WatchView({
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-6 left-1/2 -z-10 h-[880px] w-screen -translate-x-1/2 transition-[background-image] duration-500"
+        data-testid="watch-ambient-backdrop"
+        className="pointer-events-none absolute -top-[104px] left-1/2 -z-10 h-[960px] w-screen -translate-x-1/2 transition-[background-image] duration-500"
         style={{
-          backgroundImage: `radial-gradient(96% 520px at 50% 0%, ${hexToRgba(paletteTo, 0.56)} 0%, ${hexToRgba(paletteFrom, 0.42)} 42%, rgba(0, 0, 0, 0) 78%)`,
+          backgroundImage: `linear-gradient(to bottom, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.34) 11%, rgba(0, 0, 0, 0) 26%), radial-gradient(96% 540px at 50% 13%, ${hexToRgba(paletteTo, 0.56)} 0%, ${hexToRgba(paletteFrom, 0.42)} 44%, rgba(0, 0, 0, 0) 78%)`,
         }}
       />
       {playerOpen ? (
@@ -1498,6 +1515,8 @@ export function WatchView({
                     creditsProbeUrl={selectedStreamPlayableUrl ?? undefined}
                     isHls={isUsingSoloCompatHls ? true : selectedStream.isHls}
                     poster={highResBackdrop}
+                    logoUrl={!logoFailed ? (effectiveLogoUrl ?? null) : null}
+                    mediaTitle={details.title}
                     title={
                       details.mediaType === 'tv'
                         ? `${details.title} · T${season} E${episode}`
@@ -1551,7 +1570,30 @@ export function WatchView({
                   />
                   {compatHlsLoading && (
                     <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/75 px-4 text-center text-white backdrop-blur-sm">
-                      <Loader2 className="h-8 w-8 animate-spin text-[#0a84ff]" />
+                      <motion.div
+                        animate={{ opacity: [0.35, 1, 0.35], scale: [0.985, 1.015, 0.985] }}
+                        transition={{ duration: 1.75, repeat: Infinity, ease: 'easeInOut' }}
+                        className="flex items-center justify-center"
+                      >
+                        {effectiveLogoUrl && !logoFailed ? (
+                          <ProtectedTitleLogo
+                            src={effectiveLogoUrl}
+                            alt={details.title}
+                            surface="dark"
+                            onError={() => setLogoFailed(true)}
+                            className="max-h-14 max-w-[min(70vw,280px)] object-contain drop-shadow-[0_10px_28px_rgba(0,0,0,0.85)] sm:max-h-20 sm:max-w-[340px]"
+                            fallback={
+                              <span className="font-display text-xl font-extrabold tracking-tight text-white sm:text-3xl">
+                                {details.title}
+                              </span>
+                            }
+                          />
+                        ) : (
+                          <span className="font-display text-xl font-extrabold tracking-tight text-white sm:text-3xl">
+                            {details.title}
+                          </span>
+                        )}
+                      </motion.div>
                       <p className="mt-3 font-display text-sm font-semibold">
                         Preparando stream compatível H.264/AAC...
                       </p>
@@ -1565,9 +1607,33 @@ export function WatchView({
                 <div className="flex h-full w-full flex-col items-center justify-center px-6 text-center text-white">
                   {loadingStreams ? (
                     <>
-                      <Loader2 className="h-7 w-7 animate-spin text-white/85" />
-                      <p className="mt-3 text-sm font-medium">
-                        Buscando streams na FenixFlix e addons instalados...
+                      <motion.div
+                        data-testid="player-title-stream-loader"
+                        animate={{ opacity: [0.35, 1, 0.35], scale: [0.985, 1.015, 0.985] }}
+                        transition={{ duration: 1.75, repeat: Infinity, ease: 'easeInOut' }}
+                        className="flex items-center justify-center"
+                      >
+                        {effectiveLogoUrl && !logoFailed ? (
+                          <ProtectedTitleLogo
+                            src={effectiveLogoUrl}
+                            alt={details.title}
+                            surface="dark"
+                            onError={() => setLogoFailed(true)}
+                            className="max-h-16 max-w-[min(72vw,290px)] object-contain drop-shadow-[0_10px_28px_rgba(0,0,0,0.85)] sm:max-h-24 sm:max-w-[360px]"
+                            fallback={
+                              <span className="font-display text-xl font-extrabold tracking-tight text-white sm:text-3xl">
+                                {details.title}
+                              </span>
+                            }
+                          />
+                        ) : (
+                          <span className="font-display text-xl font-extrabold tracking-tight text-white sm:text-3xl">
+                            {details.title}
+                          </span>
+                        )}
+                      </motion.div>
+                      <p className="mt-3 text-xs font-medium text-white/75 sm:text-sm">
+                        Buscando fontes disponíveis...
                       </p>
                     </>
                   ) : (

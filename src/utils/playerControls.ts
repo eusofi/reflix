@@ -261,3 +261,49 @@ export function resolvePlayerPopoverLayout(params: {
   };
 }
 
+export type SurfaceDoubleTapAction =
+  | 'seek-backward'
+  | 'seek-forward'
+  | 'toggle-fullscreen';
+
+export function resolveSurfaceDoubleTapAction(
+  offsetX: number,
+  containerWidth: number
+): SurfaceDoubleTapAction {
+  if (!Number.isFinite(offsetX) || !Number.isFinite(containerWidth) || containerWidth <= 0) {
+    return 'toggle-fullscreen';
+  }
+  const ratio = offsetX / containerWidth;
+  if (ratio < 0.35) return 'seek-backward';
+  if (ratio > 0.65) return 'seek-forward';
+  return 'toggle-fullscreen';
+}
+
+export type SurfaceSingleTapOutcome = 'close-panel' | 'toggle-controls';
+
+export function resolveSurfaceSingleTapOutcome(params: {
+  hasActivePanel: boolean;
+}): SurfaceSingleTapOutcome {
+  return params.hasActivePanel ? 'close-panel' : 'toggle-controls';
+}
+
+export function shouldIgnoreMouseMoveAfterTouch(
+  nowMs: number,
+  lastTouchAtMs: number,
+  thresholdMs = 900
+): boolean {
+  return lastTouchAtMs > 0 && nowMs - lastTouchAtMs >= 0 && nowMs - lastTouchAtMs < thresholdMs;
+}
+
+export function shouldIgnoreSurfaceToggleHide(
+  nowMs: number,
+  controlsShownAtMs: number,
+  guardMs = 450
+): boolean {
+  return (
+    controlsShownAtMs > 0 &&
+    nowMs - controlsShownAtMs >= 0 &&
+    nowMs - controlsShownAtMs < guardMs
+  );
+}
+

@@ -213,3 +213,99 @@ test('describeUnavailableStreamsError returns neutral messages across all instal
     /addons instaladas/i
   );
 });
+
+test('fetchStremioStreamsResilient retries FenixFlix via browser and root URL even when server returned Torrentio streams and FenixFlix empty', async () => {
+  const configuredFenix: StremioAddon = {
+    ...FENIX_ADDON,
+    baseUrl: 'https://fenixflix.fenixhub.online/qualities=4k/fallback=1',
+  };
+  const seenUrls: string[] = [];
+  const fakeFetch: typeof fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    seenUrls.push(url);
+    if (url === '/api/stremio/streams') {
+      return new Response(
+        JSON.stringify({
+          imdbId: 'tt11540908',
+          streams: [
+            {
+              uid: 'tor-carrie',
+              addonId: 'com.stremio.torrentio',
+              addonName: 'Torrentio',
+              kind: 'torrent',
+              label: 'Torrentio 1080p',
+              infoHash: '99ed36314cd09b141e1dd8d55e0548237d203e29',
+              fileIdx: 0,
+            },
+          ],
+          statuses: [
+            { addonId: 'com.fenixflix', addonName: 'FenixFlix', status: 'empty', count: 0 },
+            { addonId: 'com.stremio.torrentio', addonName: 'Torrentio', status: 'ok', count: 1 },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/qualities=4k/fallback=1/stream/series/tt11540908')) {
+      return new Response(JSON.stringify({ streams: [] }), { status: 200 });
+    }
+    if (url.includes('/qualities=4k/fallback=1/stream/series/tmdb')) {
+      return new Response(JSON.stringify({ streams: [] }), { status: 200 });
+    }
+    if (url === 'https://fenixflix.fenixhub.online/stream/series/tt11540908%3A1%3A1.json') {
+      return new Response(
+        JSON.stringify({
+          streams: [
+            {
+              name: 'FenixFlix 1080p',
+              title: 'Carrie, a Estranha · T01 EP01 · Dublado',
+              url: 'https://stream.fenixhub.online/ff/r/carrie-ep1',
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  }) as typeof fetch;
+
+  const res = await fetchStremioStreamsResilient({
+    mediaType: 'tv',
+    tmdbId: 288673,
+    season: 1,
+    episode: 1,
+    title: 'Carrie, a Estranha',
+    addons: [configuredFenix, TORRENTIO_ADDON],
+    fetchImpl: fakeFetch,
+    pageProtocol: 'https:',
+  });
+
+  assert.equal(
+    res.streams.some((s) => s.addonId === 'com.fenixflix'),
+    true
+  );
+  assert.equal(
+    seenUrls.some((u) => u === 'https://fenixflix.fenixhub.online/stream/series/tt11540908%3A1%3A1.json'),
+    true
+  );
+});
+
+test('buildStreamCacheKey isolates missing imdbId from resolved imdbId', () => {
+  const withoutImdb = buildStreamCacheKey({
+    mediaType: 'tv',
+    tmdbId: 288673,
+    season: 1,
+    episode: 1,
+    addons: [FENIX_ADDON],
+  });
+  const withImdb = buildStreamCacheKey({
+    mediaType: 'tv',
+    tmdbId: 288673,
+    imdbId: 'tt11540908',
+    season: 1,
+    episode: 1,
+    addons: [FENIX_ADDON],
+  });
+  assert.notEqual(withoutImdb, withImdb);
+});
+

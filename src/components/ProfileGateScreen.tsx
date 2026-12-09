@@ -1439,12 +1439,6 @@ export function ProfileGateScreen({
         </main>
       )}
 
-      {!pinPromptProfile && (
-        <footer className="relative z-10 px-6 pb-5 text-center text-xs text-[#98989d]">
-          Conectado como <span className="text-[#e5e7eb]">{userEmail}</span>
-        </footer>
-      )}
-
       {/* Turn on Profile Lock / Change PIN Modal (Segmented Red-Border Square Boxes) */}
       <AnimatePresence>
         {pinModalOpen && (

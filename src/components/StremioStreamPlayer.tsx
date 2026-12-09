@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
+import { motion } from 'motion/react';
 import {
   AlertCircle,
   Check,
@@ -76,18 +77,25 @@ import {
   nextFillMode,
   nextPlaybackRate,
   resolvePlayerPopoverLayout,
+  resolveSurfaceDoubleTapAction,
+  resolveSurfaceSingleTapOutcome,
   savePlayerPreferences,
+  shouldIgnoreMouseMoveAfterTouch,
+  shouldIgnoreSurfaceToggleHide,
   volumePercentToGain,
   volumePercentToNativeVolume,
   type PlayerPreferences,
   type VideoFillMode,
 } from '../utils/playerControls';
+import { ProtectedTitleLogo } from './ProtectedTitleLogo';
 
 interface StremioStreamPlayerProps {
   src: string;
   creditsProbeUrl?: string;
   isHls?: boolean;
   poster?: string | null;
+  logoUrl?: string | null;
+  mediaTitle?: string;
   title?: string;
   streamLabel?: string;
   addonName?: string;
@@ -125,6 +133,8 @@ export function StremioStreamPlayer({
   creditsProbeUrl,
   isHls,
   poster,
+  logoUrl = null,
+  mediaTitle,
   title,
   streamLabel,
   addonName,
@@ -197,9 +207,14 @@ export function StremioStreamPlayer({
   const compressorRef = useRef<DynamicsCompressorNode | null>(null);
   const wiredVideoRef = useRef<HTMLVideoElement | null>(null);
 
-  // Timers
+  // Timers & HUD visibility guards
   const hideTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const lastSurfaceTapRef = useRef<{ at: number; x: number } | null>(null);
+  const controlsShownAtRef = useRef<number>(0);
+  const lastTouchAtRef = useRef<number>(0);
+  const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
+  const pendingHideTapTimerRef = useRef<number | null>(null);
 
   const initialPrefs = useRef(loadPlayerPreferences());
 
@@ -262,7 +277,10 @@ export function StremioStreamPlayer({
   const [pipSupported, setPipSupported] = useState<boolean>(false);
 
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
+  const controlsVisibleRef = useRef<boolean>(controlsVisible);
+  controlsVisibleRef.current = controlsVisible;
   const [activePanel, setActivePanel] = useState<ActiveControlPanel>(null);
+  const [logoErrorUrl, setLogoErrorUrl] = useState<string | null>(null);
   const [addonFilterInPlayer, setAddonFilterInPlayer] = useState<string>('all');
   const [containerSize, setContainerSize] = useState<{
     width: number;
@@ -338,8 +356,43 @@ export function StremioStreamPlayer({
   }, [isPlaying, activePanel, isScrubbing]);
 
   const revealControls = useCallback(() => {
+    if (pendingHideTapTimerRef.current) {
+      window.clearTimeout(pendingHideTapTimerRef.current);
+      pendingHideTapTimerRef.current = null;
+    }
+    if (!controlsVisibleRef.current) {
+      controlsShownAtRef.current = Date.now();
+    }
     setControlsVisible(true);
     scheduleHideControls();
+  }, [scheduleHideControls]);
+
+  const handleContainerMouseMove = useCallback(
+    (e: ReactMouseEvent<HTMLDivElement>) => {
+      const now = Date.now();
+      if (shouldIgnoreMouseMoveAfterTouch(now, lastTouchAtRef.current)) {
+        return;
+      }
+      const prev = lastMousePosRef.current;
+      if (prev) {
+        const dx = e.clientX - prev.x;
+        const dy = e.clientY - prev.y;
+        if (Math.hypot(dx, dy) < 6) {
+          return;
+        }
+      }
+      lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+      revealControls();
+    },
+    [revealControls]
+  );
+
+  const handleContainerTouchStart = useCallback(() => {
+    lastTouchAtRef.current = Date.now();
+    // Never flip hidden -> visible inside touchstart, so the trailing click won't toggle HUD right back off
+    if (controlsVisibleRef.current) {
+      scheduleHideControls();
+    }
   }, [scheduleHideControls]);
 
   useEffect(() => {
@@ -352,6 +405,9 @@ export function StremioStreamPlayer({
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (pendingHideTapTimerRef.current) {
+        window.clearTimeout(pendingHideTapTimerRef.current);
+      }
     };
   }, []);
 
@@ -1455,6 +1511,74 @@ export function StremioStreamPlayer({
     }
   }, [revealControls]);
 
+  const handleSurfaceTap = useCallback(
+    (clientX: number, targetEl: HTMLElement) => {
+      if (pendingHideTapTimerRef.current) {
+        window.clearTimeout(pendingHideTapTimerRef.current);
+        pendingHideTapTimerRef.current = null;
+      }
+      if (
+        resolveSurfaceSingleTapOutcome({
+          hasActivePanel: activePanel !== null,
+        }) === 'close-panel'
+      ) {
+        lastSurfaceTapRef.current = null;
+        setActivePanel(null);
+        return;
+      }
+
+      const now = Date.now();
+      const prev = lastSurfaceTapRef.current;
+      if (prev && now - prev.at < 290 && Math.abs(clientX - prev.x) <= 120) {
+        const rect = targetEl.getBoundingClientRect();
+        const action = resolveSurfaceDoubleTapAction(
+          clientX - rect.left,
+          rect.width
+        );
+        if (action === 'seek-backward') {
+          lastSurfaceTapRef.current = { at: now, x: clientX };
+          seekBy(-10);
+          return;
+        }
+        if (action === 'seek-forward') {
+          lastSurfaceTapRef.current = { at: now, x: clientX };
+          seekBy(10);
+          return;
+        }
+        lastSurfaceTapRef.current = null;
+        void toggleFullscreen();
+        return;
+      }
+
+      lastSurfaceTapRef.current = { at: now, x: clientX };
+      // Tapping/clicking the video surface reveals or toggles HUD visibility without pausing playback
+      if (!isPlaying || !controlsVisibleRef.current) {
+        revealControls();
+        return;
+      }
+
+      if (shouldIgnoreSurfaceToggleHide(now, controlsShownAtRef.current)) {
+        revealControls();
+        return;
+      }
+
+      pendingHideTapTimerRef.current = window.setTimeout(() => {
+        pendingHideTapTimerRef.current = null;
+        if (activePanel === null && !isScrubbing) {
+          setControlsVisible(false);
+        }
+      }, 260);
+    },
+    [
+      activePanel,
+      isPlaying,
+      isScrubbing,
+      revealControls,
+      seekBy,
+      toggleFullscreen,
+    ]
+  );
+
   const togglePiP = useCallback(async () => {
     const video = videoRef.current;
     if (!video || !pipSupported) return;
@@ -1977,8 +2101,8 @@ export function StremioStreamPlayer({
       data-volume-percent={volumePercent}
       data-brightness-percent={brightnessPercent}
       onKeyDown={handleKeyDown}
-      onMouseMove={revealControls}
-      onTouchStart={revealControls}
+      onMouseMove={handleContainerMouseMove}
+      onTouchStart={handleContainerTouchStart}
       onMouseLeave={() => {
         if (isPlaying && activePanel === null && !isScrubbing) {
           setControlsVisible(false);
@@ -1995,15 +2119,7 @@ export function StremioStreamPlayer({
           data-testid="mediabunny-canvas-surface"
           onClick={(e) => {
             e.stopPropagation();
-            if (activePanel) {
-              setActivePanel(null);
-              return;
-            }
-            togglePlayPause();
-          }}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            void toggleFullscreen();
+            handleSurfaceTap(e.clientX, e.currentTarget);
           }}
           style={{ filter: buildVideoFilterStyle(brightnessPercent) }}
           className={`h-full w-full bg-black transition-[filter] duration-150 ${getFillModeClass(
@@ -2020,15 +2136,7 @@ export function StremioStreamPlayer({
           poster={poster || undefined}
           onClick={(e) => {
             e.stopPropagation();
-            if (activePanel) {
-              setActivePanel(null);
-              return;
-            }
-            togglePlayPause();
-          }}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            void toggleFullscreen();
+            handleSurfaceTap(e.clientX, e.currentTarget);
           }}
           style={{ filter: buildVideoFilterStyle(brightnessPercent) }}
           className={`h-full w-full bg-black transition-[filter] duration-150 ${getFillModeClass(
@@ -2247,15 +2355,41 @@ export function StremioStreamPlayer({
         </div>
       ) : isBuffering ? (
         <div
+          data-testid="player-title-buffering-loader"
           aria-label="Carregando vídeo"
-          className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 px-4"
+          className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/45 px-6 text-center backdrop-blur-[2px]"
         >
-          <div className="flex h-14 w-14 items-center justify-center rounded-full border border-white/20 bg-black/50 backdrop-blur-2xl shadow-[0_12px_32px_rgba(0,0,0,0.45)]">
-            <Loader2
-              className="h-6 w-6 animate-spin text-white"
-              aria-hidden="true"
-            />
-          </div>
+          <motion.div
+            animate={{
+              opacity: [0.32, 1, 0.32],
+              scale: [0.985, 1.015, 0.985],
+            }}
+            transition={{
+              duration: 1.75,
+              repeat: Infinity,
+              ease: 'easeInOut',
+            }}
+            className="flex items-center justify-center"
+          >
+            {logoUrl && logoErrorUrl !== logoUrl ? (
+              <ProtectedTitleLogo
+                src={logoUrl}
+                alt={mediaTitle || title || 'Carregando'}
+                surface="dark"
+                onError={() => setLogoErrorUrl(logoUrl)}
+                className="max-h-14 max-w-[min(70vw,280px)] object-contain drop-shadow-[0_10px_28px_rgba(0,0,0,0.88)] sm:max-h-20 sm:max-w-[340px]"
+                fallback={
+                  <span className="font-display text-xl font-extrabold tracking-tight text-white drop-shadow-[0_4px_18px_rgba(0,0,0,0.9)] sm:text-3xl">
+                    {mediaTitle || title || 'REFLIX'}
+                  </span>
+                }
+              />
+            ) : (
+              <span className="font-display text-xl font-extrabold tracking-tight text-white drop-shadow-[0_4px_18px_rgba(0,0,0,0.9)] sm:text-3xl">
+                {mediaTitle || title || 'REFLIX'}
+              </span>
+            )}
+          </motion.div>
         </div>
       ) : !isPlaying && autoplayPlayLocked ? (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/55 px-4 text-center backdrop-blur-sm">
@@ -2272,49 +2406,60 @@ export function StremioStreamPlayer({
             <span>Toque para iniciar o vídeo</span>
           </button>
         </div>
-      ) : !isPlaying ? (
+      ) : (!isPlaying || controlsVisible) && activePanel === null ? (
         <div
-          className={`pointer-events-none absolute inset-0 z-10 -translate-y-5 items-center justify-center gap-4 sm:translate-y-0 sm:gap-6 ${
+          data-testid="player-center-transport"
+          className={`pointer-events-none absolute inset-0 z-10 -translate-y-5 items-center justify-center gap-5 sm:translate-y-0 sm:gap-8 ${
             showNextEpisodeButton ? 'hidden sm:flex' : 'flex'
           }`}
         >
           <button
             type="button"
+            data-testid="player-center-seek-back"
             onClick={(e) => {
               e.stopPropagation();
               seekBy(-10);
             }}
             aria-label="Retroceder 10 segundos"
-            className="pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white shadow-lg backdrop-blur-xl transition-transform hover:scale-105 hover:bg-black/65 sm:hidden"
+            className="pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white shadow-lg backdrop-blur-xl transition-transform hover:scale-105 hover:bg-black/65 sm:h-12 sm:w-12"
           >
-            <RotateCcw className="h-4 w-4" aria-hidden="true" />
+            <RotateCcw className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
           </button>
 
           <button
             type="button"
+            data-testid="player-center-play-pause"
             onClick={(e) => {
               e.stopPropagation();
               togglePlayPause();
             }}
-            aria-label="Reproduzir vídeo"
+            aria-label={isPlaying ? 'Pausar vídeo' : 'Reproduzir vídeo'}
             className="pointer-events-auto inline-flex h-12 w-12 items-center justify-center rounded-full border border-white/30 bg-white/15 text-white shadow-[0_14px_38px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.35)] backdrop-blur-2xl transition-all duration-150 hover:scale-105 hover:bg-white/25 focus-visible:outline-2 focus-visible:outline-white sm:h-16 sm:w-16"
           >
-            <Play
-              className="h-5 w-5 translate-x-[1px] fill-current sm:h-7 sm:w-7 sm:translate-x-[1.5px]"
-              aria-hidden="true"
-            />
+            {isPlaying ? (
+              <Pause
+                className="h-5 w-5 fill-current sm:h-7 sm:w-7"
+                aria-hidden="true"
+              />
+            ) : (
+              <Play
+                className="h-5 w-5 translate-x-[1px] fill-current sm:h-7 sm:w-7 sm:translate-x-[1.5px]"
+                aria-hidden="true"
+              />
+            )}
           </button>
 
           <button
             type="button"
+            data-testid="player-center-seek-forward"
             onClick={(e) => {
               e.stopPropagation();
               seekBy(10);
             }}
             aria-label="Avançar 10 segundos"
-            className="pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white shadow-lg backdrop-blur-xl transition-transform hover:scale-105 hover:bg-black/65 sm:hidden"
+            className="pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white shadow-lg backdrop-blur-xl transition-transform hover:scale-105 hover:bg-black/65 sm:h-12 sm:w-12"
           >
-            <RotateCw className="h-4 w-4" aria-hidden="true" />
+            <RotateCw className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
           </button>
         </div>
       ) : null}

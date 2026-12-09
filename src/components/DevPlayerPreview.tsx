@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CURATED_CATALOG } from '../data/catalogSeed';
+import { useLanguage } from '../i18n/LanguageContext';
 import type { MediaItem, MediaType, StremioStreamItem } from '../types/media';
 import { ensureDefaultMemberAddons } from '../utils/stremio';
+import { useResolvedTitleLogo } from '../utils/titleLogoCache';
 import { FloatingHeader } from './FloatingHeader';
 import { StremioStreamPlayer } from './StremioStreamPlayer';
 import { WatchView } from './WatchView';
@@ -40,6 +42,7 @@ const PREVIEW_SAMPLE_STREAMS: StremioStreamItem[] = [
 ];
 
 export function DevPlayerPreview() {
+  const { language } = useLanguage();
   const [isDark, setIsDark] = useState<boolean>(() =>
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('theme') === 'dark'
@@ -70,6 +73,7 @@ export function DevPlayerPreview() {
   }, [queryId, queryType]);
 
   const [selectedItem, setSelectedItem] = useState<MediaItem>(sampleItem);
+  const resolvedLogoUrl = useResolvedTitleLogo(selectedItem, language);
   const [previewEpisode, setPreviewEpisode] = useState<number>(1);
   const [selectedStream, setSelectedStream] = useState<StremioStreamItem>(
     PREVIEW_SAMPLE_STREAMS[0]
@@ -161,6 +165,8 @@ export function DevPlayerPreview() {
                 streamIdentityKey={`${selectedStream.uid}-e${previewEpisode}`}
                 src={selectedStream.url || '/api/dev/sample-video'}
                 poster={sampleItem.backdropUrl}
+                logoUrl={resolvedLogoUrl}
+                mediaTitle={selectedItem.title}
                 title={
                   selectedItem.mediaType === 'tv'
                     ? `${selectedItem.title} · T1 E${previewEpisode}`

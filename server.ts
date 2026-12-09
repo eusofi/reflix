@@ -268,8 +268,10 @@ async function fetchExternalJsonSafe<T>(
   try {
     const res = await fetch(safeUrl.toString(), {
       headers: {
-        Accept: 'application/json',
-        'User-Agent': 'REFLIX-Stremio-Client/1.0',
+        Accept: 'application/json, text/plain, */*',
+        'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       },
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
@@ -2224,6 +2226,7 @@ async function startServer() {
         ? body.imdbId.trim()
         : undefined;
 
+    const bypassCache = Boolean(body.bypassCache);
     if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
       return res.status(400).json({ error: 'TMDB ID inválido.' });
     }
@@ -2329,6 +2332,11 @@ async function startServer() {
         const isFenixAddon =
           addonId === 'com.fenixflix' ||
           /fenixflix\.fenixhub\.online/i.test(baseUrl);
+        const fenixRootBaseUrl = 'https://fenixflix.fenixhub.online';
+        const baseUrlsToTry =
+          isFenixAddon && baseUrl !== fenixRootBaseUrl
+            ? [baseUrl, fenixRootBaseUrl]
+            : [baseUrl];
         const rawPrefixes = Array.isArray(entry.idPrefixes)
           ? entry.idPrefixes.filter((p): p is string => typeof p === 'string')
           : ['tt'];
@@ -2359,71 +2367,87 @@ async function startServer() {
         let lastError: string | undefined;
         let rateLimited = false;
         const mergedStreams: StremioStreamItem[] = [];
-        const cooldownUntil = stremioAddonCooldownUntil.get(baseUrl) ?? 0;
-        const isInCooldown = Date.now() < cooldownUntil;
-
-        for (const videoId of candidateIds) {
-          const streamUrl = `${baseUrl}/stream/${stremioType}/${encodeURIComponent(
-            videoId
-          )}.json`;
-          const cached = stremioStreamResponseCache.get(streamUrl);
-          if (cached && Date.now() < cached.expiresAt) {
-            const cachedClean = filterPlaceholderNoticeStreams(cached.streams).map(
-              (s) => ({
-                ...s,
-                addonId,
-                addonName,
-              })
-            );
-            if (cachedClean.length > 0) {
-              mergedStreams.push(...cachedClean);
-              break;
-            }
+        if (bypassCache) {
+          for (const candidateBase of baseUrlsToTry) {
+            stremioAddonCooldownUntil.delete(candidateBase);
           }
-          if (isInCooldown) {
-            rateLimited = true;
-            break;
-          }
-          try {
-            const payload = await fetchExternalJsonSafe<{ streams?: unknown[] }>(
-              streamUrl
-            );
-            const rawList = Array.isArray(payload.streams) ? payload.streams : [];
-            const mapped = rawList
-              .map((s, idx) =>
-                normalizeStremioStream(s, { id: addonId, name: addonName }, idx)
-              )
-              .filter((s): s is StremioStreamItem => Boolean(s));
+        }
 
-            if (mapped.some((s) => isRateLimitNoticeStream(s))) {
-              rateLimited = true;
-              stremioAddonCooldownUntil.set(baseUrl, Date.now() + 20_000);
-            }
+        for (const candidateBase of baseUrlsToTry) {
+          const cooldownUntil = stremioAddonCooldownUntil.get(candidateBase) ?? 0;
+          const isInCooldown = !bypassCache && Date.now() < cooldownUntil;
 
-            const normalized = filterPlaceholderNoticeStreams(mapped);
-            if (normalized.length > 0) {
-              if (stremioStreamResponseCache.size >= 120) {
-                const firstKey = stremioStreamResponseCache.keys().next().value;
-                if (firstKey) stremioStreamResponseCache.delete(firstKey);
+          for (const videoId of candidateIds) {
+            const streamUrl = `${candidateBase}/stream/${stremioType}/${encodeURIComponent(
+              videoId
+            )}.json`;
+            if (!bypassCache) {
+              const cached = stremioStreamResponseCache.get(streamUrl);
+              if (cached && Date.now() < cached.expiresAt) {
+                const cachedClean = filterPlaceholderNoticeStreams(cached.streams).map(
+                  (s) => ({
+                    ...s,
+                    addonId,
+                    addonName,
+                  })
+                );
+                if (cachedClean.length > 0) {
+                  mergedStreams.push(...cachedClean);
+                  break;
+                }
               }
-              stremioStreamResponseCache.set(streamUrl, {
-                streams: normalized,
-                expiresAt: Date.now() + 15 * 60 * 1000,
-              });
-              mergedStreams.push(...normalized);
-              break;
+            } else {
+              stremioStreamResponseCache.delete(streamUrl);
             }
-            if (rateLimited) {
-              break;
-            }
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : 'Falha na consulta';
-            lastError = msg;
-            if (/\b(?:403|429)\b|rate.?limit/i.test(msg)) {
+            if (isInCooldown) {
               rateLimited = true;
-              stremioAddonCooldownUntil.set(baseUrl, Date.now() + 20_000);
               break;
             }
+            try {
+              const payload = await fetchExternalJsonSafe<{ streams?: unknown[] }>(
+                streamUrl
+              );
+              const rawList = Array.isArray(payload.streams) ? payload.streams : [];
+              const mapped = rawList
+                .map((s, idx) =>
+                  normalizeStremioStream(s, { id: addonId, name: addonName }, idx)
+                )
+                .filter((s): s is StremioStreamItem => Boolean(s));
+
+              if (mapped.some((s) => isRateLimitNoticeStream(s))) {
+                rateLimited = true;
+                stremioAddonCooldownUntil.set(candidateBase, Date.now() + 20_000);
+              }
+
+              const normalized = filterPlaceholderNoticeStreams(mapped);
+              if (normalized.length > 0) {
+                if (stremioStreamResponseCache.size >= 120) {
+                  const firstKey = stremioStreamResponseCache.keys().next().value;
+                  if (firstKey) stremioStreamResponseCache.delete(firstKey);
+                }
+                stremioStreamResponseCache.set(streamUrl, {
+                  streams: normalized,
+                  expiresAt: Date.now() + 15 * 60 * 1000,
+                });
+                mergedStreams.push(...normalized);
+                break;
+              }
+              if (rateLimited) {
+                break;
+              }
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : 'Falha na consulta';
+              lastError = msg;
+              if (/\b429\b|rate.?limit/i.test(msg)) {
+                rateLimited = true;
+                stremioAddonCooldownUntil.set(candidateBase, Date.now() + 20_000);
+                break;
+              }
+            }
+          }
+
+          if (mergedStreams.length > 0 || rateLimited) {
+            break;
           }
         }
 

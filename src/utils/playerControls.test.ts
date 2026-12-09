@@ -185,3 +185,42 @@ test('resolvePlayerPopoverLayout prevents clipping across mobile 100% zoom, land
     { mode: 'anchored', maxHeightPx: 320 }
   );
 });
+
+import {
+  resolveSurfaceDoubleTapAction,
+  resolveSurfaceSingleTapOutcome,
+  shouldIgnoreMouseMoveAfterTouch,
+  shouldIgnoreSurfaceToggleHide,
+} from './playerControls';
+
+test('surface single tap toggles controls or closes popover without pausing playback', () => {
+  assert.equal(
+    resolveSurfaceSingleTapOutcome({ hasActivePanel: true }),
+    'close-panel'
+  );
+  assert.equal(
+    resolveSurfaceSingleTapOutcome({ hasActivePanel: false }),
+    'toggle-controls'
+  );
+});
+
+test('surface double-tap resolves left seek-backward, center toggle-fullscreen, and right seek-forward zones', () => {
+  assert.equal(resolveSurfaceDoubleTapAction(80, 1000), 'seek-backward');
+  assert.equal(resolveSurfaceDoubleTapAction(349, 1000), 'seek-backward');
+  assert.equal(resolveSurfaceDoubleTapAction(500, 1000), 'toggle-fullscreen');
+  assert.equal(resolveSurfaceDoubleTapAction(651, 1000), 'seek-forward');
+  assert.equal(resolveSurfaceDoubleTapAction(950, 1000), 'seek-forward');
+  assert.equal(resolveSurfaceDoubleTapAction(100, 0), 'toggle-fullscreen');
+});
+
+test('HUD guards prevent synthetic mousemove after touch and instant blink-hide right after reveal', () => {
+  assert.equal(shouldIgnoreMouseMoveAfterTouch(1500, 1000), true);
+  assert.equal(shouldIgnoreMouseMoveAfterTouch(2000, 1000), false);
+  assert.equal(shouldIgnoreMouseMoveAfterTouch(1000, 0), false);
+
+  assert.equal(shouldIgnoreSurfaceToggleHide(1200, 1000), true);
+  assert.equal(shouldIgnoreSurfaceToggleHide(1600, 1000), false);
+  assert.equal(shouldIgnoreSurfaceToggleHide(1000, 0), false);
+});
+
+

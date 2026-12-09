@@ -24,8 +24,18 @@ export interface ResilientStreamsQueryParams {
   season?: number;
   episode?: number;
   addons: readonly StremioAddon[];
+  bypassCache?: boolean;
   fetchImpl?: typeof fetch;
   pageProtocol?: string;
+}
+
+const FENIX_ROOT_BASE_URL = 'https://fenixflix.fenixhub.online';
+
+export function isFenixFlixAddon(addon: { id?: string; baseUrl?: string }): boolean {
+  return (
+    addon.id === 'com.fenixflix' ||
+    /fenixflix\.fenixhub\.online/i.test(String(addon.baseUrl || ''))
+  );
 }
 
 export function canBrowserFetchAddonUrl(
@@ -45,6 +55,7 @@ export function canBrowserFetchAddonUrl(
 export function buildStreamCacheKey(params: {
   mediaType: MediaType;
   tmdbId: number;
+  imdbId?: string;
   season?: number;
   episode?: number;
   addons: readonly Pick<StremioAddon, 'id' | 'baseUrl' | 'enabled'>[];
@@ -55,7 +66,11 @@ export function buildStreamCacheKey(params: {
     .join('|');
   const s = params.mediaType === 'tv' ? Math.max(1, params.season ?? 1) : 0;
   const e = params.mediaType === 'tv' ? Math.max(1, params.episode ?? 1) : 0;
-  return `${params.mediaType}:${params.tmdbId}:s${s}:e${e}:${addonSig}`;
+  const imdb =
+    typeof params.imdbId === 'string' && /^tt\d+$/i.test(params.imdbId.trim())
+      ? params.imdbId.trim().toLowerCase()
+      : '';
+  return `${params.mediaType}:${params.tmdbId}:${imdb}:s${s}:e${e}:${addonSig}`;
 }
 
 export async function fetchAddonStreamsDirectly(params: {
@@ -79,11 +94,15 @@ export async function fetchAddonStreamsDirectly(params: {
     season,
     episode,
     fetchImpl,
-    timeoutMs = 8500,
+    timeoutMs = 13500,
   } = params;
-  const baseUrl = addon.baseUrl.replace(/\/+$/, '');
-  const isFenix =
-    addon.id === 'com.fenixflix' || /fenixflix\.fenixhub\.online/i.test(baseUrl);
+  const primaryBaseUrl = addon.baseUrl.replace(/\/+$/, '');
+  const isFenix = isFenixFlixAddon(addon);
+  const baseUrlsToTry =
+    isFenix && primaryBaseUrl !== FENIX_ROOT_BASE_URL
+      ? [primaryBaseUrl, FENIX_ROOT_BASE_URL]
+      : [primaryBaseUrl];
+
   const idPrefixes = isFenix
     ? Array.from(new Set(['tt', 'tmdb', ...(addon.idPrefixes ?? [])]))
     : addon.idPrefixes?.length
@@ -116,57 +135,64 @@ export async function fetchAddonStreamsDirectly(params: {
   let lastError: string | undefined;
   let rateLimited = false;
 
-  for (const videoId of candidateIds) {
-    const streamUrl = `${baseUrl}/stream/${stremioType}/${encodeURIComponent(
-      videoId
-    )}.json`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await fetchImpl(streamUrl, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        signal: controller.signal,
-      });
-      if (res.status === 403 || res.status === 429) {
-        rateLimited = true;
-        lastError = `HTTP ${res.status}`;
-        break;
-      }
-      if (!res.ok) {
-        lastError = `HTTP ${res.status}`;
-        continue;
-      }
-      const payload = (await res.json()) as { streams?: unknown[] };
-      const rawList = Array.isArray(payload.streams) ? payload.streams : [];
-      const mapped = rawList
-        .map((entry, idx) =>
-          normalizeStremioStream(entry, { id: addon.id, name: addon.name }, idx)
-        )
-        .filter((s): s is StremioStreamItem => Boolean(s));
+  for (const baseUrl of baseUrlsToTry) {
+    for (const videoId of candidateIds) {
+      const streamUrl = `${baseUrl}/stream/${stremioType}/${encodeURIComponent(
+        videoId
+      )}.json`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetchImpl(streamUrl, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        if (res.status === 429) {
+          rateLimited = true;
+          lastError = `HTTP ${res.status}`;
+          break;
+        }
+        if (res.status === 403) {
+          lastError = `HTTP ${res.status}`;
+          continue;
+        }
+        if (!res.ok) {
+          lastError = `HTTP ${res.status}`;
+          continue;
+        }
+        const payload = (await res.json()) as { streams?: unknown[] };
+        const rawList = Array.isArray(payload.streams) ? payload.streams : [];
+        const mapped = rawList
+          .map((entry, idx) =>
+            normalizeStremioStream(entry, { id: addon.id, name: addon.name }, idx)
+          )
+          .filter((s): s is StremioStreamItem => Boolean(s));
 
-      if (mapped.some((s) => isRateLimitNoticeStream(s))) {
-        rateLimited = true;
-      }
+        if (mapped.some((s) => isRateLimitNoticeStream(s))) {
+          rateLimited = true;
+        }
 
-      const clean = filterPlaceholderNoticeStreams(mapped);
-      if (clean.length > 0) {
-        return {
-          streams: clean,
-          status: {
-            addonId: addon.id,
-            addonName: addon.name,
-            status: 'ok',
-            count: clean.length,
-          },
-        };
+        const clean = filterPlaceholderNoticeStreams(mapped);
+        if (clean.length > 0) {
+          return {
+            streams: clean,
+            status: {
+              addonId: addon.id,
+              addonName: addon.name,
+              status: 'ok',
+              count: clean.length,
+            },
+          };
+        }
+        if (rateLimited) break;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'Falha na consulta direta';
+      } finally {
+        clearTimeout(timer);
       }
-      if (rateLimited) break;
-    } catch (err) {
-      lastError = err instanceof Error ? err.message : 'Falha na consulta direta';
-    } finally {
-      clearTimeout(timer);
     }
+    if (rateLimited) break;
   }
 
   if (rateLimited) {
@@ -221,6 +247,7 @@ export async function fetchStremioStreamsResilient(
     season = 1,
     episode = 1,
     addons,
+    bypassCache = false,
     fetchImpl = fetch,
     pageProtocol,
   } = params;
@@ -244,6 +271,7 @@ export async function fetchStremioStreamsResilient(
         episodeRuntime,
         season,
         episode,
+        bypassCache,
         addons: addons.map((a) => ({
           id: a.id,
           name: a.name,
@@ -273,6 +301,7 @@ export async function fetchStremioStreamsResilient(
     const status = statusByAddonId.get(addon.id);
     if (!status) return true;
     if (status.status === 'error' || status.rateLimited) return true;
+    if (isFenixFlixAddon(addon) && status.status !== 'ok') return true;
     if (status.status === 'empty' && serverStreams.length === 0) return true;
     return false;
   });
