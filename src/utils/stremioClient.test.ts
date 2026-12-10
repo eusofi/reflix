@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { StremioAddon } from '../types/media';
 import {
+  buildAddonsSignature,
   buildStreamCacheKey,
   canBrowserFetchAddonUrl,
+  computeStreamAutoRetryDelayMs,
   describeUnavailableStreamsError,
   fetchStremioStreamsResilient,
+  hasStreamFetchFailure,
 } from './stremioClient';
 
 const FENIX_ADDON: StremioAddon = {
@@ -307,5 +310,134 @@ test('buildStreamCacheKey isolates missing imdbId from resolved imdbId', () => {
     addons: [FENIX_ADDON],
   });
   assert.notEqual(withoutImdb, withImdb);
+});
+
+test('hasStreamFetchFailure and computeStreamAutoRetryDelayMs distinguish rate-limits from empty results', () => {
+  assert.equal(
+    hasStreamFetchFailure([
+      { addonId: 'a', addonName: 'A', status: 'empty', count: 0 },
+    ]),
+    false
+  );
+  assert.equal(
+    hasStreamFetchFailure([
+      { addonId: 'a', addonName: 'A', status: 'error', count: 0, rateLimited: true },
+    ]),
+    true
+  );
+
+  const rlDelay1 = computeStreamAutoRetryDelayMs(0, [
+    { addonId: 'a', addonName: 'A', status: 'error', count: 0, rateLimited: true },
+  ]);
+  const rlDelay2 = computeStreamAutoRetryDelayMs(1, [
+    { addonId: 'a', addonName: 'A', status: 'error', count: 0, rateLimited: true },
+  ]);
+  const emptyDelay = computeStreamAutoRetryDelayMs(0, [
+    { addonId: 'a', addonName: 'A', status: 'empty', count: 0 },
+  ]);
+  assert.ok(rlDelay1 >= 2000);
+  assert.ok(rlDelay2 > rlDelay1);
+  assert.ok(emptyDelay < rlDelay1);
+});
+
+test('buildAddonsSignature ignores array reference changes when enabled addons match', () => {
+  const sigA = buildAddonsSignature([FENIX_ADDON, TORRENTIO_ADDON]);
+  const sigB = buildAddonsSignature([
+    { ...FENIX_ADDON },
+    { ...TORRENTIO_ADDON },
+  ]);
+  assert.equal(sigA, sigB);
+});
+
+test('fetchStremioStreamsResilient aborts cleanly before issuing browser fallback calls', async () => {
+  const controller = new AbortController();
+  const seenUrls: string[] = [];
+  const fakeFetch: typeof fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    seenUrls.push(url);
+    controller.abort();
+    return new Response(JSON.stringify({ error: 'aborted' }), { status: 500 });
+  }) as typeof fetch;
+
+  const res = await fetchStremioStreamsResilient({
+    mediaType: 'tv',
+    tmdbId: 90260,
+    season: 1,
+    episode: 1,
+    addons: [FENIX_ADDON, TORRENTIO_ADDON],
+    signal: controller.signal,
+    fetchImpl: fakeFetch,
+    pageProtocol: 'https:',
+  });
+
+  assert.deepEqual(seenUrls, ['/api/stremio/streams']);
+  assert.equal(res.streams.length, 0);
+});
+
+test('fetchStremioStreamsResilient retries empty direct-capable custom addons when server only returned torrents', async () => {
+  const customDirectAddon: StremioAddon = {
+    ...FENIX_ADDON,
+    id: 'org.custom.direct',
+    name: 'CustomDirect',
+    baseUrl: 'https://custom-addon.example.com',
+  };
+  const seenUrls: string[] = [];
+  const fakeFetch: typeof fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    seenUrls.push(url);
+    if (url === '/api/stremio/streams') {
+      return new Response(
+        JSON.stringify({
+          imdbId: 'tt9446688',
+          streams: [
+            {
+              uid: 'tor-1',
+              addonId: 'com.stremio.torrentio',
+              addonName: 'Torrentio',
+              kind: 'torrent',
+              label: 'Torrentio 1080p',
+              infoHash: '0123456789abcdef0123456789abcdef01234567',
+            },
+          ],
+          statuses: [
+            { addonId: 'org.custom.direct', addonName: 'CustomDirect', status: 'empty', count: 0 },
+            { addonId: 'com.stremio.torrentio', addonName: 'Torrentio', status: 'ok', count: 1 },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url === 'https://custom-addon.example.com/stream/series/tt9446688%3A1%3A1.json') {
+      return new Response(
+        JSON.stringify({
+          streams: [
+            {
+              name: 'CustomDirect 1080p',
+              title: 'I Am Not Okay with This S01E01',
+              url: 'https://cdn.example.com/ep1.mp4',
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  }) as typeof fetch;
+
+  const res = await fetchStremioStreamsResilient({
+    mediaType: 'tv',
+    tmdbId: 90260,
+    season: 1,
+    episode: 1,
+    addons: [customDirectAddon, TORRENTIO_ADDON],
+    fetchImpl: fakeFetch,
+    pageProtocol: 'https:',
+  });
+
+  assert.equal(
+    seenUrls.includes('https://custom-addon.example.com/stream/series/tt9446688%3A1%3A1.json'),
+    true
+  );
+  assert.equal(res.streams.some((s) => s.addonId === 'org.custom.direct'), true);
 });
 

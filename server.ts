@@ -2227,6 +2227,12 @@ async function startServer() {
         : undefined;
 
     const bypassCache = Boolean(body.bypassCache);
+    let clientDisconnected = false;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientDisconnected = true;
+      }
+    });
     if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
       return res.status(400).json({ error: 'TMDB ID inválido.' });
     }
@@ -2374,10 +2380,12 @@ async function startServer() {
         }
 
         for (const candidateBase of baseUrlsToTry) {
+          if (clientDisconnected) break;
           const cooldownUntil = stremioAddonCooldownUntil.get(candidateBase) ?? 0;
           const isInCooldown = !bypassCache && Date.now() < cooldownUntil;
 
           for (const videoId of candidateIds) {
+            if (clientDisconnected) break;
             const streamUrl = `${candidateBase}/stream/${stremioType}/${encodeURIComponent(
               videoId
             )}.json`;
@@ -2416,7 +2424,7 @@ async function startServer() {
 
               if (mapped.some((s) => isRateLimitNoticeStream(s))) {
                 rateLimited = true;
-                stremioAddonCooldownUntil.set(candidateBase, Date.now() + 20_000);
+                stremioAddonCooldownUntil.set(candidateBase, Date.now() + 4_000);
               }
 
               const normalized = filterPlaceholderNoticeStreams(mapped);
@@ -2440,13 +2448,13 @@ async function startServer() {
               lastError = msg;
               if (/\b429\b|rate.?limit/i.test(msg)) {
                 rateLimited = true;
-                stremioAddonCooldownUntil.set(candidateBase, Date.now() + 20_000);
+                stremioAddonCooldownUntil.set(candidateBase, Date.now() + 4_000);
                 break;
               }
             }
           }
 
-          if (mergedStreams.length > 0 || rateLimited) {
+          if (mergedStreams.length > 0 || rateLimited || clientDisconnected) {
             break;
           }
         }
@@ -2492,16 +2500,19 @@ async function startServer() {
       .slice(0, 24);
 
     const resolvedUrlsByUid: Record<string, string> = {};
-    if (directCandidates.length > 0) {
-      await Promise.all(
-        directCandidates.map(async (stream) => {
-          if (!stream.url) return;
-          const resolved = await resolveFinalStreamUrlQuick(stream.url);
-          if (resolved) {
-            resolvedUrlsByUid[stream.uid] = resolved;
-          }
-        })
-      );
+    if (directCandidates.length > 0 && !clientDisconnected) {
+      await Promise.race([
+        Promise.all(
+          directCandidates.map(async (stream) => {
+            if (!stream.url) return;
+            const resolved = await resolveFinalStreamUrlQuick(stream.url, 2);
+            if (resolved) {
+              resolvedUrlsByUid[stream.uid] = resolved;
+            }
+          })
+        ),
+        new Promise<void>((resolve) => setTimeout(resolve, 2400)),
+      ]);
     }
 
     const probedDurationSecByUid: Record<string, number> = {};

@@ -25,11 +25,39 @@ export interface ResilientStreamsQueryParams {
   episode?: number;
   addons: readonly StremioAddon[];
   bypassCache?: boolean;
+  signal?: AbortSignal;
   fetchImpl?: typeof fetch;
   pageProtocol?: string;
 }
 
 const FENIX_ROOT_BASE_URL = 'https://fenixflix.fenixhub.online';
+
+function composeRequestSignal(
+  timeoutMs: number,
+  parentSignal?: AbortSignal
+): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onParentAbort = () => controller.abort();
+
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort();
+    } else {
+      parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (parentSignal) {
+        parentSignal.removeEventListener('abort', onParentAbort);
+      }
+    },
+  };
+}
 
 export function isFenixFlixAddon(addon: { id?: string; baseUrl?: string }): boolean {
   return (
@@ -52,6 +80,15 @@ export function canBrowserFetchAddonUrl(
   }
 }
 
+export function buildAddonsSignature(
+  addons: readonly Pick<StremioAddon, 'id' | 'baseUrl' | 'enabled'>[]
+): string {
+  return addons
+    .filter((a) => a.enabled)
+    .map((a) => `${a.id}:${a.baseUrl}`)
+    .join('|');
+}
+
 export function buildStreamCacheKey(params: {
   mediaType: MediaType;
   tmdbId: number;
@@ -60,10 +97,7 @@ export function buildStreamCacheKey(params: {
   episode?: number;
   addons: readonly Pick<StremioAddon, 'id' | 'baseUrl' | 'enabled'>[];
 }): string {
-  const addonSig = params.addons
-    .filter((a) => a.enabled)
-    .map((a) => `${a.id}:${a.baseUrl}`)
-    .join('|');
+  const addonSig = buildAddonsSignature(params.addons);
   const s = params.mediaType === 'tv' ? Math.max(1, params.season ?? 1) : 0;
   const e = params.mediaType === 'tv' ? Math.max(1, params.episode ?? 1) : 0;
   const imdb =
@@ -71,6 +105,23 @@ export function buildStreamCacheKey(params: {
       ? params.imdbId.trim().toLowerCase()
       : '';
   return `${params.mediaType}:${params.tmdbId}:${imdb}:s${s}:e${e}:${addonSig}`;
+}
+
+export function hasStreamFetchFailure(
+  statuses: readonly StremioAddonStreamStatus[]
+): boolean {
+  return statuses.some((s) => s.status === 'error' || Boolean(s.rateLimited));
+}
+
+export function computeStreamAutoRetryDelayMs(
+  attemptIndex: number,
+  statuses: readonly StremioAddonStreamStatus[]
+): number {
+  const hasRateLimit = statuses.some((s) => Boolean(s.rateLimited));
+  if (attemptIndex <= 0) {
+    return hasRateLimit ? 2400 : 1000;
+  }
+  return hasRateLimit ? 3800 : 1800;
 }
 
 export async function fetchAddonStreamsDirectly(params: {
@@ -82,6 +133,7 @@ export async function fetchAddonStreamsDirectly(params: {
   episode: number;
   fetchImpl: typeof fetch;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<{
   streams: StremioStreamItem[];
   status: StremioAddonStreamStatus;
@@ -95,6 +147,7 @@ export async function fetchAddonStreamsDirectly(params: {
     episode,
     fetchImpl,
     timeoutMs = 13500,
+    signal,
   } = params;
   const primaryBaseUrl = addon.baseUrl.replace(/\/+$/, '');
   const isFenix = isFenixFlixAddon(addon);
@@ -136,17 +189,18 @@ export async function fetchAddonStreamsDirectly(params: {
   let rateLimited = false;
 
   for (const baseUrl of baseUrlsToTry) {
+    if (signal?.aborted) break;
     for (const videoId of candidateIds) {
+      if (signal?.aborted) break;
       const streamUrl = `${baseUrl}/stream/${stremioType}/${encodeURIComponent(
         videoId
       )}.json`;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const { signal: reqSignal, cleanup } = composeRequestSignal(timeoutMs, signal);
       try {
         const res = await fetchImpl(streamUrl, {
           method: 'GET',
           headers: { Accept: 'application/json' },
-          signal: controller.signal,
+          signal: reqSignal,
         });
         if (res.status === 429) {
           rateLimited = true;
@@ -187,12 +241,13 @@ export async function fetchAddonStreamsDirectly(params: {
         }
         if (rateLimited) break;
       } catch (err) {
+        if (signal?.aborted) break;
         lastError = err instanceof Error ? err.message : 'Falha na consulta direta';
       } finally {
-        clearTimeout(timer);
+        cleanup();
       }
     }
-    if (rateLimited) break;
+    if (rateLimited || signal?.aborted) break;
   }
 
   if (rateLimited) {
@@ -248,19 +303,23 @@ export async function fetchStremioStreamsResilient(
     episode = 1,
     addons,
     bypassCache = false,
+    signal,
     fetchImpl = fetch,
     pageProtocol,
   } = params;
 
-  if (addons.length === 0) {
+  if (addons.length === 0 || signal?.aborted) {
     return { streams: [], statuses: [], imdbId };
   }
 
   let serverData: StremioStreamsResponse | null = null;
+  const { signal: serverSignal, cleanup: cleanupServerSignal } =
+    composeRequestSignal(14000, signal);
   try {
     const res = await fetchImpl('/api/stremio/streams', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: serverSignal,
       body: JSON.stringify({
         mediaType,
         tmdbId,
@@ -285,11 +344,20 @@ export async function fetchStremioStreamsResilient(
     }
   } catch {
     serverData = null;
+  } finally {
+    cleanupServerSignal();
+  }
+
+  if (signal?.aborted) {
+    return { streams: [], statuses: [], imdbId: serverData?.imdbId ?? imdbId };
   }
 
   const resolvedImdbId = serverData?.imdbId ?? imdbId;
   const serverStreams = Array.isArray(serverData?.streams) ? serverData.streams : [];
   const serverStatuses = Array.isArray(serverData?.statuses) ? serverData.statuses : [];
+  const hasDirectServerStream = serverStreams.some(
+    (s) => s.kind === 'direct' && Boolean(s.url)
+  );
 
   const statusByAddonId = new Map<string, StremioAddonStreamStatus>(
     serverStatuses.map((s) => [s.addonId, s])
@@ -302,14 +370,14 @@ export async function fetchStremioStreamsResilient(
     if (!status) return true;
     if (status.status === 'error' || status.rateLimited) return true;
     if (isFenixFlixAddon(addon) && status.status !== 'ok') return true;
-    if (status.status === 'empty' && serverStreams.length === 0) return true;
+    if (status.status === 'empty' && !hasDirectServerStream) return true;
     return false;
   });
 
   let mergedStreams = [...serverStreams];
   const mergedStatuses = [...serverStatuses];
 
-  if (addonsNeedingBrowserFallback.length > 0) {
+  if (addonsNeedingBrowserFallback.length > 0 && !signal?.aborted) {
     const directResults = await Promise.all(
       addonsNeedingBrowserFallback.map((addon) =>
         fetchAddonStreamsDirectly({
@@ -320,6 +388,7 @@ export async function fetchStremioStreamsResilient(
           season,
           episode,
           fetchImpl,
+          signal,
         })
       )
     );

@@ -56,9 +56,12 @@ import {
   pickPreferredPlayableStream,
 } from '../utils/stremio';
 import {
+  buildAddonsSignature,
   buildStreamCacheKey,
+  computeStreamAutoRetryDelayMs,
   describeUnavailableStreamsError,
   fetchStremioStreamsResilient,
+  hasStreamFetchFailure,
 } from '../utils/stremioClient';
 import { resolveNextEpisodeTarget } from '../utils/nextEpisode';
 import {
@@ -205,7 +208,13 @@ export function WatchView({
     [effectiveAddons]
   );
 
+  const enabledAddonsSignature = useMemo(
+    () => buildAddonsSignature(enabledStreamAddons),
+    [enabledStreamAddons]
+  );
+
   const [details, setDetails] = useState<MediaItem>(currentSourceItem);
+  const [detailsSettledKey, setDetailsSettledKey] = useState<string>('');
   const [youMightAlsoLike, setYouMightAlsoLike] = useState<MediaItem[]>([]);
   const [trendingNow, setTrendingNow] = useState<MediaItem[]>([]);
   const [season, setSeason] = useState<number>(initialSeason);
@@ -283,8 +292,13 @@ export function WatchView({
   const episodesScrollerRef = useRef<HTMLDivElement>(null);
   const compatRequestInFlightRef = useRef<boolean>(false);
   const compatLastOffsetRef = useRef<number>(-1);
-  const streamsAutoRetriedKeyRef = useRef<string>('');
+  const streamsAutoRetryStateRef = useRef<{ key: string; count: number }>({
+    key: '',
+    count: 0,
+  });
   const lastConsumedRetryNonceRef = useRef<number>(0);
+  const enabledStreamAddonsRef = useRef<StremioAddon[]>(enabledStreamAddons);
+  enabledStreamAddonsRef.current = enabledStreamAddons;
   const streamCacheRef = useRef<
     Map<string, { response: StremioStreamsResponse; expiresAt: number }>
   >(new Map());
@@ -389,6 +403,8 @@ export function WatchView({
     setFailedEpisodeImgs({});
 
     if (isNewMedia) {
+      setDetailsSettledKey('');
+      streamsAutoRetryStateRef.current = { key: '', count: 0 };
       currentSeasonRef.current = initialSeason;
       currentEpisodeRef.current = initialEpisode;
       setSeason(initialSeason);
@@ -457,6 +473,11 @@ export function WatchView({
       )
       .catch(() => {
         // Keep currentSourceItem seamlessly on failure
+      })
+      .finally(() => {
+        if (active) {
+          setDetailsSettledKey(nextMediaKey);
+        }
       });
 
     return () => {
@@ -527,7 +548,8 @@ export function WatchView({
   // Query enabled Stremio addons (with client CORS fallback) when player is opened
   useEffect(() => {
     if (!playerOpen) return;
-    if (enabledStreamAddons.length === 0) {
+    const activeAddons = enabledStreamAddonsRef.current;
+    if (activeAddons.length === 0) {
       setStremioStreams([]);
       setSelectedStream(null);
       setStreamsFetchFailed(false);
@@ -535,14 +557,14 @@ export function WatchView({
       return;
     }
 
-    const requestIdentity = `${details.mediaType}:${details.id}:${season}:${episode}`;
+    const currentMediaKey = `${details.mediaType}:${details.id}`;
     const cacheKey = buildStreamCacheKey({
       mediaType: details.mediaType,
       tmdbId: details.id,
       imdbId: details.imdbId,
       season,
       episode,
-      addons: enabledStreamAddons,
+      addons: activeAddons,
     });
     const isManualReload = streamRetryNonce !== lastConsumedRetryNonceRef.current;
     if (isManualReload) {
@@ -564,72 +586,122 @@ export function WatchView({
     }
 
     let cancelled = false;
+    let startDelayTimer: number | null = null;
     let retryTimer: number | null = null;
+    const abortController = new AbortController();
+
     setLoadingStreams(true);
     setStreamsFetchFailed(false);
     setStremioStreams([]);
     setSelectedStream(null);
 
-    fetchStremioStreamsResilient({
-      mediaType: details.mediaType,
-      tmdbId: details.id,
-      imdbId: details.imdbId,
-      title: details.title,
-      originalTitle: details.originalTitle,
-      releaseYear: details.releaseYear,
-      episodeRuntime: episodeRuntimeRef.current ?? details.runtime ?? null,
-      season,
-      episode,
-      addons: enabledStreamAddons,
-      bypassCache: isManualReload,
-    })
-      .then((data) => {
-        if (cancelled) return;
-        const list = data.streams ?? [];
-        const fenixHadError = (data.statuses ?? []).some(
-          (st) =>
-            (st.addonId === 'com.fenixflix' || /fenix/i.test(st.addonName)) &&
-            st.status === 'error'
-        );
-        if (list.length > 0 && !fenixHadError) {
-          streamCacheRef.current.set(cacheKey, {
-            response: data,
-            expiresAt: Date.now() + 10 * 60 * 1000,
-          });
-        }
-        const hasRetryableIssue =
-          (list.length === 0 || fenixHadError) &&
-          streamsAutoRetriedKeyRef.current !== requestIdentity;
-        if (hasRetryableIssue) {
-          streamsAutoRetriedKeyRef.current = requestIdentity;
-          retryTimer = window.setTimeout(() => {
-            if (!cancelled) setStreamRetryNonce((n) => n + 1);
-          }, 800);
-          return;
-        }
-        setStremioStreams(list);
-        setSelectedStream(
-          pickPreferredPlayableStream(list, { includeTorrents: false }) ??
-            pickPreferredPlayableStream(list, { includeTorrents: true })
-        );
-        setLoadingStreams(false);
+    const retryIdentity = `${details.mediaType}:${details.id}:${details.imdbId ?? ''}:${season}:${episode}:${enabledAddonsSignature}`;
+    const startFetch = () => {
+      if (cancelled || abortController.signal.aborted) return;
+      const snapshotDetails = latestDetailsRef.current;
+      const snapshotAddons = enabledStreamAddonsRef.current;
+
+      fetchStremioStreamsResilient({
+        mediaType: details.mediaType,
+        tmdbId: details.id,
+        imdbId: details.imdbId ?? snapshotDetails.imdbId,
+        title: snapshotDetails.title,
+        originalTitle: snapshotDetails.originalTitle,
+        releaseYear: snapshotDetails.releaseYear,
+        episodeRuntime: episodeRuntimeRef.current ?? snapshotDetails.runtime ?? null,
+        season,
+        episode,
+        addons: snapshotAddons,
+        bypassCache: isManualReload,
+        signal: abortController.signal,
       })
-      .catch(() => {
-        if (cancelled) return;
-        if (streamsAutoRetriedKeyRef.current !== requestIdentity) {
-          streamsAutoRetriedKeyRef.current = requestIdentity;
-          retryTimer = window.setTimeout(() => {
-            if (!cancelled) setStreamRetryNonce((n) => n + 1);
-          }, 800);
-          return;
-        }
-        setStremioStreams([]);
-        setStreamsFetchFailed(true);
-        setLoadingStreams(false);
-      });
+        .then((data) => {
+          if (cancelled || abortController.signal.aborted) return;
+          const list = data.streams ?? [];
+          const statuses = data.statuses ?? [];
+          const fenixHadError = statuses.some(
+            (st) =>
+              (st.addonId === 'com.fenixflix' || /fenix/i.test(st.addonName)) &&
+              st.status === 'error'
+          );
+          if (list.length > 0 && !fenixHadError) {
+            streamCacheRef.current.set(cacheKey, {
+              response: data,
+              expiresAt: Date.now() + 10 * 60 * 1000,
+            });
+          }
+
+          const currentAttemptCount =
+            streamsAutoRetryStateRef.current.key === retryIdentity
+              ? streamsAutoRetryStateRef.current.count
+              : 0;
+          const hasRetryableIssue = list.length === 0 || fenixHadError;
+
+          if (hasRetryableIssue && currentAttemptCount < 2) {
+            streamsAutoRetryStateRef.current = {
+              key: retryIdentity,
+              count: currentAttemptCount + 1,
+            };
+            const delayMs = computeStreamAutoRetryDelayMs(
+              currentAttemptCount,
+              statuses
+            );
+            retryTimer = window.setTimeout(() => {
+              if (!cancelled) setStreamRetryNonce((n) => n + 1);
+            }, delayMs);
+            return;
+          }
+
+          setStremioStreams(list);
+          setSelectedStream(
+            pickPreferredPlayableStream(list, { includeTorrents: false }) ??
+              pickPreferredPlayableStream(list, { includeTorrents: true })
+          );
+          setStreamsFetchFailed(
+            list.length === 0 && hasStreamFetchFailure(statuses)
+          );
+          setLoadingStreams(false);
+        })
+        .catch(() => {
+          if (cancelled || abortController.signal.aborted) return;
+          const currentAttemptCount =
+            streamsAutoRetryStateRef.current.key === retryIdentity
+              ? streamsAutoRetryStateRef.current.count
+              : 0;
+          if (currentAttemptCount < 2) {
+            streamsAutoRetryStateRef.current = {
+              key: retryIdentity,
+              count: currentAttemptCount + 1,
+            };
+            retryTimer = window.setTimeout(() => {
+              if (!cancelled) setStreamRetryNonce((n) => n + 1);
+            }, currentAttemptCount === 0 ? 1200 : 2400);
+            return;
+          }
+          setStremioStreams([]);
+          setStreamsFetchFailed(true);
+          setLoadingStreams(false);
+        });
+    };
+
+    // Wait briefly when /api/details is actively resolving imdbId so we avoid redundant back-to-back upstream hits
+    const awaitingInitialImdb =
+      !isManualReload &&
+      !details.imdbId &&
+      detailsSettledKey !== currentMediaKey;
+
+    if (awaitingInitialImdb) {
+      startDelayTimer = window.setTimeout(startFetch, 900);
+    } else {
+      startFetch();
+    }
 
     return () => {
       cancelled = true;
+      abortController.abort();
+      if (startDelayTimer !== null) {
+        window.clearTimeout(startDelayTimer);
+      }
       if (retryTimer !== null) {
         window.clearTimeout(retryTimer);
       }
@@ -639,13 +711,10 @@ export function WatchView({
     details.id,
     details.mediaType,
     details.imdbId,
-    details.title,
-    details.originalTitle,
-    details.releaseYear,
-    details.runtime,
+    detailsSettledKey,
     season,
     episode,
-    enabledStreamAddons,
+    enabledAddonsSignature,
     streamRetryNonce,
   ]);
 
@@ -1289,6 +1358,7 @@ export function WatchView({
           season: targetSeason ?? 1,
           episode: targetEpisode ?? 1,
           addons: downloadAddons,
+          bypassCache: Boolean(opts?.forceRefresh),
         });
 
         const ranked = getDownloadableStreams(data.streams ?? []);
