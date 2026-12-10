@@ -17,6 +17,7 @@ import { useLanguage } from '../i18n/LanguageContext';
 import type { NavSection, UserProfile } from '../types/media';
 import { ProfileAvatarVisual } from './ProfileAvatarVisual';
 import { ProtectedBrandLogo } from './ProtectedBrandLogo';
+import { PWAInstallButton } from './PWAInstallPrompt';
 
 interface FloatingHeaderProps {
   activeSection: NavSection;
@@ -223,8 +224,9 @@ export function FloatingHeader({
           })}
         </nav>
 
-        {/* Zone 3: Search + Profile (with Theme & Settings inside) + Mobile Hamburger */}
+        {/* Zone 3: Install App (when installable) + Search + Profile + Mobile Hamburger */}
         <div className="flex items-center justify-end gap-2">
+          <PWAInstallButton variant="header" />
           <button
             type="button"
             onClick={handleToggleSearch}
@@ -380,6 +382,11 @@ export function FloatingHeader({
                   />
                 )}
               </button>
+
+              <PWAInstallButton
+                variant="menu-item"
+                onActionTaken={() => setProfileMenuOpen(false)}
+              />
             </div>
 
             {/* Group 2: Profile & Account */}

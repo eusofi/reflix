@@ -413,3 +413,11 @@ html.dark .mirror-shimmer-overlay::after,
   animation: next-ep-liquid-wave 1.15s ease-in-out infinite;
 }
 
+@media (display-mode: standalone) {
+  body {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    overscroll-behavior-y: contain;
+  }
+}
+

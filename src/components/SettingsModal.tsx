@@ -66,6 +66,7 @@ import {
   getDominantTasteGenreId,
   type TasteProfile,
 } from '../utils/tasteProfile';
+import { PWAInstallButton } from './PWAInstallPrompt';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -1439,37 +1440,41 @@ export function SettingsModal({
 
                   {/* Appearance Preferences */}
                   <div className="border-t border-black/[0.08] pt-5 dark:border-white/[0.08]">
-                    <div className="space-y-2">
-                      <span className="block text-xs font-medium text-[#6e6e73] dark:text-[#98989d]">
-                        {t.settingsThemeLabel}
-                      </span>
-                      <div className="flex items-center gap-1 rounded-xl border border-black/[0.06] bg-black/[0.03] p-1 dark:border-white/[0.08] dark:bg-white/[0.04]">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!isDark) onToggleTheme();
-                          }}
-                          className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                            isDark
-                              ? 'glass-active-pill text-[#f2f3f5]'
-                              : 'text-[#6e6e73] hover:text-[#1d1d1f]'
-                          }`}
-                        >
-                          {t.settingsThemeDark}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (isDark) onToggleTheme();
-                          }}
-                          className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                            !isDark
-                              ? 'glass-active-pill text-[#1d1d1f]'
-                              : 'text-[#98989d] hover:text-[#f2f3f5]'
-                          }`}
-                        >
-                          {t.settingsThemeLight}
-                        </button>
+                    <div className="space-y-4">
+                      <PWAInstallButton variant="settings-card" />
+
+                      <div className="space-y-2">
+                        <span className="block text-xs font-medium text-[#6e6e73] dark:text-[#98989d]">
+                          {t.settingsThemeLabel}
+                        </span>
+                        <div className="flex items-center gap-1 rounded-xl border border-black/[0.06] bg-black/[0.03] p-1 dark:border-white/[0.08] dark:bg-white/[0.04]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!isDark) onToggleTheme();
+                            }}
+                            className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                              isDark
+                                ? 'glass-active-pill text-[#f2f3f5]'
+                                : 'text-[#6e6e73] hover:text-[#1d1d1f]'
+                            }`}
+                          >
+                            {t.settingsThemeDark}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isDark) onToggleTheme();
+                            }}
+                            className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                              !isDark
+                                ? 'glass-active-pill text-[#1d1d1f]'
+                                : 'text-[#98989d] hover:text-[#f2f3f5]'
+                            }`}
+                          >
+                            {t.settingsThemeLight}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>

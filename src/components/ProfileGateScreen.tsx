@@ -48,6 +48,7 @@ import {
 } from '../utils/profileGateUtils';
 import { ProfileAvatarVisual } from './ProfileAvatarVisual';
 import { ProtectedBrandLogo } from './ProtectedBrandLogo';
+import { PWAInstallButton } from './PWAInstallPrompt';
 
 export interface SaveProfilePayload {
   id?: string;
@@ -635,7 +636,8 @@ export function ProfileGateScreen({
         </div>
 
         {!pinPromptProfile && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {!editorOpen && <PWAInstallButton variant="pill" />}
             {isOwner && !editorOpen && (
               <button
                 type="button"

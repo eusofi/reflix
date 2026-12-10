@@ -5,6 +5,7 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from '../i18n/translations';
 import { getPrivateLoginCopy } from '../utils/privateLoginCopy';
 import { ProtectedBrandLogo } from './ProtectedBrandLogo';
+import { PWAInstallButton } from './PWAInstallPrompt';
 import { SplashScreen } from './SplashScreen';
 
 interface PrivateLoginScreenProps {
@@ -398,6 +399,10 @@ export function PrivateLoginScreen({
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="mt-4 flex justify-center">
+            <PWAInstallButton variant="pill" />
           </div>
         </motion.section>
       </main>
