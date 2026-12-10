@@ -22,11 +22,11 @@
   }
 
   html.dark body {
-    background-color: #090b10;
+    background-color: #07080c;
     background-image:
-      radial-gradient(1200px 680px at 12% -6%, rgba(56, 102, 184, 0.14), transparent 58%),
-      radial-gradient(960px 600px at 88% 4%, rgba(88, 92, 168, 0.1), transparent 56%),
-      linear-gradient(180deg, #0b0d14 0%, #090b10 52%, #050609 100%);
+      radial-gradient(1200px 680px at 12% 8%, rgba(56, 102, 184, 0.13), transparent 58%),
+      radial-gradient(960px 600px at 88% 12%, rgba(88, 92, 168, 0.1), transparent 56%),
+      linear-gradient(180deg, #07080c 0%, #090b10 46%, #050609 100%);
     background-attachment: fixed;
   }
 

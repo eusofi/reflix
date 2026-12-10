@@ -195,7 +195,7 @@ export function PrivateLoginScreen({
   return (
     <div
       data-testid="private-login-screen"
-      className="relative flex min-h-screen w-full items-center justify-center overflow-x-hidden bg-[#090b10] px-5 py-8 text-[#f5f5f7]"
+      className="relative flex min-h-screen w-full items-center justify-center overflow-x-hidden bg-[#07080c] px-5 py-8 text-[#f5f5f7]"
     >
       {/* Subtle obsidian & midnight-blue atmospheric glow */}
       <div
@@ -204,6 +204,7 @@ export function PrivateLoginScreen({
       >
         <div className="absolute -top-24 left-1/2 h-[420px] w-[680px] -translate-x-1/2 rounded-full bg-[#24437a]/22 blur-[120px]" />
         <div className="absolute bottom-[-120px] right-[-80px] h-[340px] w-[420px] rounded-full bg-[#2b305c]/20 blur-[110px]" />
+        <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-[#07080c] via-[#07080c]/60 to-transparent" />
       </div>
 
       <main className="relative z-10 flex w-full items-center justify-center">

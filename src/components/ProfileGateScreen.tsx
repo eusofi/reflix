@@ -554,7 +554,7 @@ export function ProfileGateScreen({
   return (
     <div
       data-testid="profile-gate-screen"
-      className="relative flex min-h-screen flex-col justify-between overflow-hidden bg-[#060608] text-[#f5f5f7]"
+      className="relative flex min-h-screen flex-col justify-between overflow-hidden bg-[#07080c] text-[#f5f5f7]"
     >
       {/* Sharp Rotating Movie & Series Backdrop Carousel */}
       {!editorOpen && (
@@ -584,8 +584,9 @@ export function ProfileGateScreen({
               </motion.div>
             )}
           </AnimatePresence>
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(0,0,0,0.22)_0%,rgba(0,0,0,0.72)_100%)]" />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-black/35 to-[#050507]/88" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_44%,rgba(7,8,12,0.18)_0%,rgba(7,8,12,0.72)_100%)]" />
+          <div className="absolute inset-0 bg-gradient-to-b from-[#07080c] via-[#07080c]/28 via-[26%] to-[#07080c]/92" />
+          <div className="absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-[#07080c] via-[#07080c]/75 to-transparent sm:h-44" />
         </div>
       )}
 
