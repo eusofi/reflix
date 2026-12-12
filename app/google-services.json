@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "362405215878",
+    "project_id": "carbide-vision-qf900",
+    "storage_bucket": "carbide-vision-qf900.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:362405215878:android:5c5826f7d54a08e400db07",
+        "android_client_info": {
+          "package_name": "com.aistudio.reflix.vxmqpz"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "362405215878-fa6vje4j8m2d0lm5c89bvg2mp8llbq1o.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.reflix.vxmqpz",
+            "certificate_hash": "d11fc364a6060c970a779025230394c5b4542ac4"
+          }
+        },
+        {
+          "client_id": "362405215878-p50siunhs6jf18i3mb3hn3b9fmlpubf1.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDxbVV4UhgKg1R1yTKy-UN1rnBDcz4fe50"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "362405215878-p50siunhs6jf18i3mb3hn3b9fmlpubf1.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
