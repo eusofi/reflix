@@ -90,13 +90,14 @@ jobs:
           done
           echo "Android SDK 35 licenses accepted & packages verified."
 
-      - name: Setup Gradle 8.11.1
+      - name: Setup Gradle Cache
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
       
-      - name: Verify Gradle Installation
-        run: gradle --version --no-daemon
+      - name: Setup Gradle Wrapper
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --version --no-daemon
 
       - name: Ensure Debug Keystore
         run: |
@@ -116,12 +117,12 @@ jobs:
       - name: Validate Project Configuration
         run: |
           set -euo pipefail
-          gradle tasks --no-daemon --stacktrace >/dev/null
+          ./gradlew tasks --no-daemon --stacktrace >/dev/null
 
       - name: Build Release APK
         run: |
           set -euo pipefail
-          gradle assembleRelease --stacktrace --no-daemon
+          ./gradlew assembleRelease --stacktrace --no-daemon
 
       
       - name: Ensure Release APK Signed

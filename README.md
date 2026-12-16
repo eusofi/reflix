@@ -2,6 +2,18 @@
 
 Native Android streaming catalog, multi-profile management, and Media3 ExoPlayer client built with Kotlin, Jetpack Compose, Material 3, Firebase Auth/Firestore, and Stremio addon integration.
 
+## Novo layout (app mobile)
+
+A interface principal foi redesenhada no estilo de app de streaming mobile:
+
+- **Barra superior fixa** com logo, título da tela e avatar do perfil (tema, configurações, trocar perfil, sair).
+- **Barra inferior** com 4 abas: Início, Buscar, Minha Lista e Downloads.
+- **Início**: chips *Filmes / Séries / Animes / Categorias*, card de destaque vertical (Assistir / Mais info), Continuar assistindo, Top 10 com números vazados, plataformas e prateleiras com **Ver tudo**.
+- Código novo: `src/styles/app-shell.css` e os componentes `AppTopBar`, `BottomNav`, `HomeChips`, `HeroCard`, `SectionHeader`, `HorizontalRail`, `CatalogGrid`, `ViewAllPage`, `SearchPage`, `DownloadsPage` e `SnowOverlay` em `src/components/`.
+- `FloatingHeader` e `FeaturedSpotlight` (layout antigo) continuam no repositório, mas não são mais usados pelo `App.tsx`.
+- **Animes** usa `/api/catalog?category=home&genre=16&origin=ja`. O parâmetro `origin` (idioma original) é novo em `server.ts`; sem redeploy do servidor a aba mostra animações de qualquer país.
+- App Android (`app/`): tema escuro, barras do sistema na cor do app, sem zoom de pinça e teclado que redimensiona a tela (busca).
+
 ## Features
 
 - **Google Sign-In & Invite-Only Access**: Authenticates via Jetpack Credential Manager (`GetSignInWithGoogleOption`) and enforces server-side membership and VIP roles in Cloud Firestore (`/allowed_users`, `/vip_users`, `/users/{uid}/profiles`).
