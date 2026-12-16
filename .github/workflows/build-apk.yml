@@ -1,4 +1,4 @@
-name: Build REFLIX APK
+name: Build Reflix APK
 
 on:
   workflow_dispatch:
@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build REFLIX (Release APK)
+    name: Build Reflix (Release APK)
     runs-on: ubuntu-latest
 
     steps:
@@ -206,7 +206,7 @@ jobs:
             cp "$PKG_FILE" "$ASSET_PATH"
             gh release create "build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" "$ASSET_PATH" \
               --target "${GITHUB_SHA}" \
-              --title "REFLIX #${GITHUB_RUN_NUMBER}" \
+              --title "Reflix #${GITHUB_RUN_NUMBER}" \
               --notes "Built automatically by CTA APK BUILD" \
               --latest
           fi
