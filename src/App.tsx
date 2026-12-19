@@ -1231,6 +1231,33 @@ export default function App() {
     );
   }
 
+  // Temporary maintenance screen shown to every visitor.
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#08090d] px-5 py-10 text-white">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_42%,rgba(59,130,246,0.16),transparent_58%)]" />
+        <section
+          role="status"
+          aria-live="polite"
+          className="relative w-full max-w-3xl rounded-[28px] border border-white/10 bg-[#11141c]/95 px-7 py-12 text-center shadow-[0_30px_100px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:px-14 sm:py-16"
+        >
+          <div aria-hidden="true" className="mx-auto mb-8 flex h-20 w-20 items-center justify-center rounded-2xl border border-amber-400/20 bg-amber-400/10">
+            <svg viewBox="0 0 24 24" fill="none" className="h-10 w-10 text-amber-300" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 3 2.8 19a1.4 1.4 0 0 0 1.2 2.1h16a1.4 1.4 0 0 0 1.2-2.1L12 3Z" />
+              <path d="M12 9v5m0 3h.01" />
+            </svg>
+          </div>
+          <h1 className="font-display text-3xl font-semibold tracking-tight sm:text-5xl">
+            Site em Manutenção
+          </h1>
+          <p className="mx-auto mt-6 max-w-2xl text-base leading-8 text-white/65 sm:text-lg">
+            Atualizações, erros e bugs nas addons estão sendo corrigidas, assim que tiver pronto o site voltará a funcionar novamente
+          </p>
+        </section>
+      </div>
+    </MotionConfig>
+  );
+
   // Gate 1: REFLIX Startup Splash / Auth loading / Private Google Login / Denied Screen
   if (!introSplashDone || !authReady || (firebaseUser && accessStatus === 'loading')) {
     return (
